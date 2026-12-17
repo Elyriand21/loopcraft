@@ -194,43 +194,68 @@ fn preview_channel(session: &Session, key: u8) -> Option<usize> {
     shown(session).get(usize::from(key.checked_sub(prefs::RACK_PREVIEW_KEY)?)).copied()
 }
 
-/// A key held on the rack preview's MIDI channel: the port and MIDI channel it came on, the
-/// channel of the rack it plays, and what that note is let go by (`channel.noteOn`'s `hold`,
-/// past the MIDI keys, so that it never ends a note a keyboard plays on the same channel).
+/// A key held on the rack preview's MIDI channel: the port and MIDI channel it came on, and the
+/// note it plays, if any: the id of the rack's channel and what the note is let go by
+/// (`channel.noteOn`'s `hold`, past the MIDI keys, so that it never ends a note a keyboard plays
+/// on the same channel). A key that lands on no channel is held too, so that its key-up is the
+/// preview's as well.
 pub(crate) struct Previewed {
     port: Arc<str>,
     midi: u8,
     key: u8,
-    channel: usize,
-    hold: u8,
+    note: Option<(u32, u8)>,
 }
 
-/// A key of a MIDI input that holds a channel of the rack preview, let go or pressed again, ends
-/// that note: by the way it started, whatever the preview's channel or the performance pads take
-/// by now. Whether that was all the key did (it came up).
+/// Ends the note a held key of the rack preview plays, on the channel it plays wherever that is
+/// in the rack by now (one that is gone took its note with it).
+fn let_go(app: &mut LoopcraftApp, held: Previewed) {
+    let Some((id, hold)) = held.note else { return };
+    if let Some(channel) = app.session.project.channels.iter().position(|ch| ch.id == id) {
+        app.exec("channel.noteOff", json!({"channel": channel, "hold": hold}));
+    }
+}
+
+/// A key of a MIDI input that the rack preview holds, let go or pressed again, ends its note: by
+/// the way it started, whatever the preview's channel or the performance pads take by now.
+/// Whether that was all the key did (it came up).
 pub(crate) fn release(app: &mut LoopcraftApp, port: &str, note: MidiNote) -> bool {
     let Some(at) = app.previewed.iter().position(|p| &*p.port == port && p.midi == note.channel && p.key == note.key) else {
         return false;
     };
     let held = app.previewed.swap_remove(at);
-    app.exec("channel.noteOff", json!({"channel": held.channel, "hold": held.hold}));
+    let_go(app, held);
     note.vel == 0
+}
+
+/// The MIDI input ports now open: the notes the rack preview holds from any other end, as no
+/// key-up comes from a closed port.
+pub(crate) fn release_ports(app: &mut LoopcraftApp, open: &std::collections::BTreeSet<String>) {
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut app.previewed).into_iter().partition(|p| !open.contains(&*p.port));
+    app.previewed = kept;
+    for held in gone {
+        let_go(app, held);
+    }
 }
 
 /// A key going down on the rack preview's MIDI channel (Settings ▸ MIDI) plays the channel it
 /// lands on ([`preview_channel`]) at the pitch its steps play, until it comes up ([`release`]).
 /// Whether the key was the preview's: a keyboard plays the others, and the keys let go that the
-/// preview did not start.
+/// preview did not take.
 pub(crate) fn midi(app: &mut LoopcraftApp, port: &Arc<str>, note: MidiNote) -> bool {
     if prefs::rack_preview_channel() != Some(note.channel) || note.vel == 0 {
         return false;
     }
-    let Some(channel) = preview_channel(&app.session, note.key) else { return true };
+    let target = preview_channel(&app.session, note.key).and_then(|channel| Some((channel, app.session.project.channels.get(channel)?.id)));
     // Each held note of a channel is let go by a hold of its own.
-    let Some(hold) = (128..=u8::MAX).find(|hold| !app.previewed.iter().any(|p| p.channel == channel && p.hold == *hold)) else { return true };
-    let vel = f32::from(prefs::velocity_of(port).apply(note.vel)) / 127.0;
-    app.exec("channel.noteOn", json!({"channel": channel, "key": ROOT_KEY, "vel": vel, "hold": hold}));
-    app.previewed.push(Previewed { port: port.clone(), midi: note.channel, key: note.key, channel, hold });
+    let note_of = target.and_then(|(channel, id)| {
+        let hold = (128..=u8::MAX).find(|hold| !app.previewed.iter().any(|p| p.note == Some((id, *hold))))?;
+        Some((channel, id, hold))
+    });
+    if let Some((channel, _, hold)) = note_of {
+        let vel = f32::from(prefs::velocity_of(port).apply(note.vel)) / 127.0;
+        app.exec("channel.noteOn", json!({"channel": channel, "key": ROOT_KEY, "vel": vel, "hold": hold}));
+    }
+    app.previewed.push(Previewed { port: port.clone(), midi: note.channel, key: note.key, note: note_of.map(|(_, id, hold)| (id, hold)) });
     true
 }
 
@@ -1257,9 +1282,31 @@ mod tests {
             send(&mut app, &keys, "A", [0x89, 50, 0]);
             assert_eq!(settled(&app), 1);
         }
+        send(&mut app, &keys, "A", [0x80, 72, 0]);
+        assert_eq!(settled(&app), 0);
         app.exec("options.set", json!({"midi_rack_preview": 10}));
-        send(&mut app, &keys, "A", [0x99, 50, 100]);
+        // A key of the preview's channel that lands on no row is the preview's going up too: it
+        // leaves the same key held on another MIDI channel sounding.
+        send(&mut app, &keys, "A", [0x90, 51, 100]);
+        send(&mut app, &keys, "A", [0x99, 51, 100]);
+        send(&mut app, &keys, "A", [0x89, 51, 0]);
+        assert_eq!(settled(&app), 1);
+        send(&mut app, &keys, "A", [0x80, 51, 0]);
+        assert_eq!(settled(&app), 0);
+        // A port that closes sends no key-up: the notes it held end, and another port's do not.
+        send(&mut app, &keys, "A", [0x99, 48, 100]);
+        send(&mut app, &keys, "B", [0x99, 49, 100]);
+        release_ports(&mut app, &["B".to_string()].into());
+        assert_eq!((settled(&app), app.previewed.len()), (1, 1));
+        send(&mut app, &keys, "B", [0x89, 49, 0]);
+        assert_eq!(settled(&app), 0);
+        // The performance pads take the preview's channel while it and a keyboard's note sound:
+        // the preview's key-up still ends its own note only.
         app.exec("tools.performanceMode", json!({}));
+        app.exec("perform.midi", json!({"channel": 5}));
+        send(&mut app, &keys, "A", [0x90, 72, 100]);
+        send(&mut app, &keys, "A", [0x99, 50, 100]);
+        assert_eq!(voices(&app), 2);
         app.exec("perform.midi", json!({"channel": 10}));
         send(&mut app, &keys, "A", [0x89, 50, 0]);
         assert_eq!(settled(&app), 1);
