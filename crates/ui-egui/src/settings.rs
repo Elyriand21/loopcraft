@@ -879,7 +879,8 @@ fn recording(app: &mut LoopcraftApp, ui: &Ui, rows: &mut Rows, current: &Value) 
 
 /// The MIDI input ports, each with its on/off light. A port that is switched on but not connected
 /// stays listed, so that it can be switched off. Below them, the output port that notes and clock
-/// are sent to (Options ▸ Enable MIDI output and Enable MIDI master sync).
+/// are sent to (Options ▸ Enable MIDI output and Enable MIDI master sync) and the rack preview's
+/// MIDI channel ([`crate::rack::midi`]).
 fn midi(app: &mut LoopcraftApp, ui: &mut Ui, area: Rect, current: &Value) {
     let enabled: BTreeSet<&str> = current["midi_inputs"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let [_, _, connected, outputs] = listed(&mut app.settings).clone();
@@ -926,9 +927,14 @@ fn midi(app: &mut LoopcraftApp, ui: &mut Ui, area: Rect, current: &Value) {
             }
         }
     });
-    let (output, at) = foot.with_min_y(foot.bottom() - 24.0).split_left_right_at_fraction(0.5);
+    let (output, rest) = foot.with_min_y(foot.bottom() - 24.0).split_left_right_at_fraction(0.4);
+    let (preview, at) = rest.split_left_right_at_fraction(0.5);
     let hint = "The MIDI output port: notes and clock go there when Options > Enable MIDI output and Enable MIDI master sync are on";
     choice(app, ui, "settings.midi.output", output.shrink2(vec2(3.0, 0.0)), "midi_output_port", current, &devices("No MIDI output", &outputs), hint);
+    let channels: Vec<(String, Value)> =
+        std::iter::once(("Rack preview: off".to_string(), json!(0))).chain((1..=16).map(|c| (format!("Rack preview: ch {c}"), json!(c)))).collect();
+    let hint = "The MIDI channel whose keys play the channel rack's channels in turn, from C4 up, each at the pitch its steps play";
+    choice(app, ui, "settings.midi.rackPreview", preview.shrink2(vec2(3.0, 0.0)), "midi_rack_preview", current, &channels, hint);
     rescan(app, ui, "settings.midi.rescan", at.shrink2(vec2(3.0, 0.0)));
 }
 

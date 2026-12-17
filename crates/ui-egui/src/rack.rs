@@ -8,11 +8,12 @@ use std::sync::Arc;
 
 use egui::{Align2, PointerButton, Pos2, Rect, Response, Sense, Ui, pos2, vec2};
 use loopcraft_audio::channel::{MAX_EVENTS, Played, Tone, expand};
-use loopcraft_engine::{Session, steps};
+use loopcraft_engine::{Session, prefs, steps};
 use loopcraft_project::{ClipSource, Note, PluginKind, Project, ROOT_KEY, STEP, drum_pads};
 use serde_json::json;
 
 use crate::focus::Cell;
+use crate::midi::MidiNote;
 use crate::theme as t;
 use crate::widgets::{self, Icon};
 use crate::{FileDialog, LoopcraftApp, PluginTarget, mixer};
@@ -185,6 +186,32 @@ pub(crate) fn shown(session: &Session) -> Vec<usize> {
     let channels = &session.project.channels;
     let filter = session.view.rack.filter.as_deref().filter(|group| group.is_empty() || channels.iter().any(|c| c.group == *group));
     channels.iter().enumerate().filter(|(_, c)| filter.is_none_or(|group| c.group == group)).map(|(i, _)| i).collect()
+}
+
+/// The channel the rack preview's key `key` plays: one a key from C4 up, in the order the rack
+/// shows them.
+fn previewed(session: &Session, key: u8) -> Option<usize> {
+    shown(session).get(usize::from(key.checked_sub(prefs::RACK_PREVIEW_KEY)?)).copied()
+}
+
+/// A note from a MIDI input on the rack preview's channel (Settings ▸ MIDI) plays the channel its
+/// key lands on ([`previewed`]) at the pitch its steps play, until the key comes up. Whether the
+/// note was the preview's: a keyboard plays the others.
+pub(crate) fn midi(app: &mut LoopcraftApp, port: &str, note: MidiNote) -> bool {
+    if prefs::rack_preview_channel() != Some(note.channel) {
+        return false;
+    }
+    // The channel it went down on is let go, whatever the rack shows by now.
+    if let Some(at) = app.previewed.iter().position(|(key, _)| *key == note.key) {
+        let (_, channel) = app.previewed.swap_remove(at);
+        app.exec("channel.noteOff", json!({"channel": channel, "key": ROOT_KEY}));
+    }
+    if let Some(channel) = previewed(&app.session, note.key).filter(|_| note.vel > 0) {
+        let vel = f32::from(prefs::velocity_of(port).apply(note.vel)) / 127.0;
+        app.exec("channel.noteOn", json!({"channel": channel, "key": ROOT_KEY, "vel": vel}));
+        app.previewed.push((note.key, channel));
+    }
+    true
 }
 
 /// The most keys of a chord one arpeggio runs over, as the renderer has it.
@@ -1069,6 +1096,46 @@ mod tests {
             assert_eq!(ids(&rig.app().session), original);
             check_selection(&rig.app().session);
         }
+    }
+
+    #[test]
+    fn keys_on_the_rack_preview_channel_play_the_rows_in_turn() {
+        let mut session = Session::default();
+        for name in ["kick", "snare", "hat"] {
+            session.add_sample(name, loopcraft_dsp::AudioBuffer { sample_rate: 8000, channels: vec![vec![0.5; 8000]] });
+            session.execute("channel.add", &json!({"kind": "sampler", "sample": name})).unwrap();
+        }
+        let kit = session.project.channels.len() - 3;
+        let mut rig = crate::rig::Rig::with(session, 1.0 / 60.0);
+        let note = |channel, key, vel| MidiNote { channel, key, vel };
+        let app = rig.h.state_mut();
+        assert!(!midi(app, "Keys", note(9, 48, 100)), "no preview channel is set until one is picked");
+        rig.run("options.set", json!({"midi_rack_preview": 10}));
+        let app = rig.h.state_mut();
+        // The kit's rows are the ones the rack shows.
+        for row in &mut std::sync::Arc::make_mut(&mut app.session.project).channels[kit..] {
+            row.group = "Kit".into();
+        }
+        app.session.view.rack.filter = Some("Kit".into());
+        let voices = |app: &LoopcraftApp| app.session.with_renderer(|r| r.voice_count());
+        // Three adjacent keys from C4 sound the three rows in order, each at the pitch of its steps.
+        for (n, key) in [48, 49, 50].into_iter().enumerate() {
+            let before = voices(app);
+            assert!(midi(app, "Keys", note(9, key, 100)));
+            assert!(voices(app) > before, "key {key} sounds");
+            assert_eq!(app.previewed.last(), Some(&(key, kit + n)));
+        }
+        assert!(midi(app, "Keys", note(9, 51, 100)) && midi(app, "Keys", note(9, 47, 100)), "keys past the rows are the preview's, and play nothing");
+        assert_eq!(app.previewed.len(), 3);
+        assert!(!midi(app, "Keys", note(0, 48, 100)), "another MIDI channel plays the selected channel as a keyboard does");
+        // Letting go ends each where it went down, even when the rack shows other rows by now.
+        app.session.view.rack.filter = None;
+        for key in [50, 48, 49] {
+            assert!(midi(app, "Keys", note(9, key, 0)));
+        }
+        assert!(app.previewed.is_empty());
+        assert!(midi(app, "Keys", note(9, 48, 100)));
+        assert_eq!(app.previewed, [(48, 0)], "with every row shown, C4 plays the first");
     }
 
     #[test]
