@@ -688,8 +688,8 @@ pub struct LoopcraftApp {
     /// sounding.
     pedal: Vec<u8>,
     sustained: Vec<u8>,
-    /// Keys held on the rack preview's MIDI channel and the channel each plays (see [`rack::midi`]).
-    previewed: Vec<(u8, usize)>,
+    /// Keys held on the rack preview's MIDI channel (see [`rack::midi`]).
+    previewed: Vec<rack::Previewed>,
     /// The channel a MIDI keyboard's pitch wheel bent, while it is off its middle, and the MIDI
     /// channel of that wheel.
     bent: Option<(usize, u8)>,
@@ -1748,7 +1748,7 @@ impl LoopcraftApp {
         let mut routing = None;
         for (port, event) in self.settings.midi_events() {
             match event {
-                midi::MidiEvent::Note(note) if perform::midi(self, note) || rack::midi(self, &port, note) => {}
+                midi::MidiEvent::Note(note) if rack::release(self, &port, note) || perform::midi(self, note) || rack::midi(self, &port, note) => {}
                 midi::MidiEvent::Note(note) => {
                     let vel = prefs::velocity_of(&port).apply(note.vel);
                     self.play(note.key, vel > 0, Some(f32::from(vel) / 127.0));
