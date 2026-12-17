@@ -227,12 +227,10 @@ pub(crate) fn release(app: &mut LoopcraftApp, port: &str, note: MidiNote) -> boo
     note.vel == 0
 }
 
-/// The MIDI input ports now open: the notes the rack preview holds from any other end, as no
-/// key-up comes from a closed port.
-pub(crate) fn release_ports(app: &mut LoopcraftApp, open: &std::collections::BTreeSet<String>) {
-    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut app.previewed).into_iter().partition(|p| !open.contains(&*p.port));
-    app.previewed = kept;
-    for held in gone {
+/// Ends every note the rack preview holds: the MIDI inputs were connected again, and the key-up
+/// of a key held through that may never come (its device was unplugged, or another took its name).
+pub(crate) fn release_all(app: &mut LoopcraftApp) {
+    for held in std::mem::take(&mut app.previewed) {
         let_go(app, held);
     }
 }
@@ -827,7 +825,7 @@ pub fn show(app: &mut LoopcraftApp, ui: &mut Ui) {
             if graph_kind.bipolar() {
                 p.line_segment([inner.left_center(), inner.right_center()], t::line(t::TEXT_DIM().gamma_multiply(0.45)));
             }
-            let Some(note) = notes.iter().find(|n| n.start / STEP == step) else { continue };
+            let Some(note) = steps::in_cell(notes, step).and_then(|at| notes.get(at)) else { continue };
             let frac = graph_kind.frac(note);
             let (y, base) = (inner.bottom() - frac * inner.height(), if graph_kind.bipolar() { inner.center().y } else { inner.bottom() });
             let color = widgets::tint(if beats.alt(step) { t::STEP_B_ON() } else { t::STEP_A_ON() }, 0.2 * widgets::hover(&p, &resp));
@@ -1292,13 +1290,6 @@ mod tests {
         send(&mut app, &keys, "A", [0x89, 51, 0]);
         assert_eq!(settled(&app), 1);
         send(&mut app, &keys, "A", [0x80, 51, 0]);
-        assert_eq!(settled(&app), 0);
-        // A port that closes sends no key-up: the notes it held end, and another port's do not.
-        send(&mut app, &keys, "A", [0x99, 48, 100]);
-        send(&mut app, &keys, "B", [0x99, 49, 100]);
-        release_ports(&mut app, &["B".to_string()].into());
-        assert_eq!((settled(&app), app.previewed.len()), (1, 1));
-        send(&mut app, &keys, "B", [0x89, 49, 0]);
         assert_eq!(settled(&app), 0);
         // The performance pads take the preview's channel while it and a keyboard's note sound:
         // the preview's key-up still ends its own note only.
