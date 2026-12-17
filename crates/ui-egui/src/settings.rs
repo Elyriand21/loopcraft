@@ -47,6 +47,8 @@ pub(crate) struct State {
     midi: Option<Box<dyn MidiInputHost>>,
     /// The MIDI input ports last handed to the host to open.
     midi_applied: Option<BTreeSet<String>>,
+    /// Of those, the ones that were connected and so opened; `None` before any were.
+    midi_open: Option<BTreeSet<String>>,
     midi_out: Option<Box<dyn MidiOutputHost>>,
     /// The MIDI output port last handed to the host to open.
     midi_out_applied: Option<String>,
@@ -96,6 +98,7 @@ impl State {
             said: None,
             midi: None,
             midi_applied: None,
+            midi_open: None,
             midi_out: None,
             midi_out_applied: None,
             system_host: None,
@@ -148,9 +151,14 @@ impl State {
         self.host.as_ref().and_then(|host| host.latency())
     }
 
-    /// What arrived on the MIDI inputs since the last frame.
+    /// What arrived on the MIDI inputs since the last frame. What a port sent before it closed is
+    /// dropped: no key-up of it can follow.
     pub fn midi_events(&mut self) -> Vec<(std::sync::Arc<str>, MidiEvent)> {
-        self.midi.as_mut().map(|host| host.poll()).unwrap_or_default()
+        let mut events = self.midi.as_mut().map(|host| host.poll()).unwrap_or_default();
+        if let Some(open) = &self.midi_open {
+            events.retain(|(port, _)| open.contains(&**port));
+        }
+        events
     }
 
     /// Sends one message to the MIDI output port, where there is one.
@@ -468,8 +476,12 @@ fn sync(app: &mut LoopcraftApp, ctx: &egui::Context) {
         if let Err(e) = midi.open(&prefs.midi_inputs) {
             app.status = format!("MIDI input: {e}");
         }
+        // The ports switched on that are connected are the ones open now: the notes the rack
+        // preview holds from any other end, as no key-up can come from it.
+        let open: BTreeSet<String> = midi.ports().into_iter().filter(|port| prefs.midi_inputs.contains(port)).collect();
         app.settings.midi_applied = Some(prefs.midi_inputs.clone());
-        crate::rack::release_ports(app, &prefs.midi_inputs);
+        crate::rack::release_ports(app, &open);
+        app.settings.midi_open = Some(open);
     }
     if app.settings.midi_out_applied.as_ref() != Some(&prefs.midi_output_port)
         && let Some(midi) = app.settings.midi_out.as_mut()
@@ -1492,6 +1504,80 @@ mod tests {
         app.settings.rescan();
         sync(&mut app, &ctx);
         assert!(ports.open.borrow().contains("Pads") && listed(&mut app.settings)[2] == ["Keys", "Pads"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two ports, "Keys" and "Pads", as a system has them: one can be unplugged, and what a port
+    /// sent waits to be taken whether or not it is still open.
+    #[derive(Clone, Default)]
+    struct Plugged {
+        unplugged: Rc<RefCell<BTreeSet<String>>>,
+        sent: Rc<RefCell<Vec<(&'static str, [u8; 3])>>>,
+    }
+
+    impl MidiInputHost for Plugged {
+        fn ports(&self) -> Vec<String> {
+            ["Keys", "Pads"].into_iter().filter(|port| !self.unplugged.borrow().contains(*port)).map(String::from).collect()
+        }
+
+        fn open(&mut self, _: &BTreeSet<String>) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn poll(&mut self) -> Vec<(std::sync::Arc<str>, MidiEvent)> {
+            self.sent.borrow_mut().drain(..).filter_map(|(port, message)| Some((port.into(), MidiEvent::parse(&message)?))).collect()
+        }
+    }
+
+    #[test]
+    fn a_port_that_closes_ends_the_rack_preview_notes_it_held() {
+        let dir = sandbox("midi-preview");
+        let ctx = egui::Context::default();
+        let mut session = loopcraft_engine::Session::default();
+        session.add_sample("tone", loopcraft_dsp::AudioBuffer { sample_rate: 48_000, channels: vec![vec![0.5; 480_000]] });
+        session.execute("channel.add", &json!({"kind": "sampler", "sample": "tone"})).unwrap();
+        // The rack preview's key of that sampler, the last row.
+        let key = prefs::RACK_PREVIEW_KEY + (session.project.channels.len() - 1) as u8;
+        let ports = Plugged::default();
+        let mut app = LoopcraftApp::new(session).with_midi_input(Box::new(ports.clone()));
+        let play = |app: &mut LoopcraftApp, port, message| {
+            ports.sent.borrow_mut().push((port, message));
+            app.midi_input();
+        };
+        // How many voices still sound a second on.
+        let settled = |app: &LoopcraftApp| {
+            let mut block = vec![0.0f32; 2 * 4800];
+            app.session.with_renderer(|r| {
+                (0..10).for_each(|_| r.render(&mut block));
+                r.voice_count()
+            })
+        };
+        app.exec("options.set", json!({"midi_inputs": ["Keys", "Pads"], "midi_rack_preview": 10}));
+        sync(&mut app, &ctx);
+        play(&mut app, "Keys", [0x99, key, 100]);
+        play(&mut app, "Pads", [0x99, key, 100]);
+        assert_eq!(settled(&app), 2);
+
+        // Keys is unplugged, the key it struck again still on its way, and Rescan opens what is
+        // there: its note ends, and what it sent before is not heard.
+        ports.unplugged.borrow_mut().insert("Keys".into());
+        ports.sent.borrow_mut().push(("Keys", [0x99, key, 100]));
+        app.settings.rescan();
+        sync(&mut app, &ctx);
+        app.midi_input();
+        assert_eq!(settled(&app), 1, "the note of Pads sounds on");
+        play(&mut app, "Pads", [0x89, key, 0]);
+        assert_eq!(settled(&app), 0);
+
+        // Plugged in again, it plays as before; switched off, its note ends.
+        ports.unplugged.borrow_mut().clear();
+        app.settings.rescan();
+        sync(&mut app, &ctx);
+        play(&mut app, "Keys", [0x99, key, 100]);
+        assert_eq!(settled(&app), 1);
+        app.exec("options.set", json!({"midi_inputs": ["Pads"]}));
+        sync(&mut app, &ctx);
+        assert_eq!(settled(&app), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
