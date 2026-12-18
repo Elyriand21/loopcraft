@@ -1239,7 +1239,7 @@ mod tests {
             send(&mut app, &keys, "A", [0x90, key, 100]);
             let heard = pitch(&app);
             assert!(near(heard, hz), "key {key}: {heard} Hz, not {hz}");
-            assert!(app.held.iter().any(|held| held.0 == key && held.1 == kit));
+            assert!(app.held.iter().any(|held| held.0 == key && held.1.index(&app.session.project) == Some(kit)));
             send(&mut app, &keys, "A", [0x80, key, 0]);
             assert_eq!(settled(&app), 0, "key {key} let go");
         }
