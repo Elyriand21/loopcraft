@@ -696,6 +696,8 @@ pub struct LoopcraftApp {
     /// sounding.
     pedal: Vec<u8>,
     sustained: Vec<u8>,
+    /// The input port and MIDI channel of each melodic key that is still down.
+    melodic_inputs: std::collections::BTreeMap<u8, (Arc<str>, u8)>,
     /// Keys held on the rack preview's MIDI channel (see [`rack::midi`]).
     previewed: Vec<rack::Previewed>,
     /// The channel a MIDI keyboard's pitch wheel bent, while it is off its middle, and the MIDI
@@ -805,6 +807,7 @@ impl LoopcraftApp {
             held: Vec::new(),
             pedal: Vec::new(),
             sustained: Vec::new(),
+            melodic_inputs: Default::default(),
             previewed: Vec::new(),
             bent: None,
             bound: (None, Vec::new()),
@@ -1791,15 +1794,19 @@ impl LoopcraftApp {
     /// selected channel. While a MIDI keyboard's sustain pedal is down a key let go keeps sounding
     /// (and recording) until the pedal lifts ([`Self::pedal`]); struck again, it ends and starts
     /// over. `vel` (0–1) is how hard the key was struck; keys with no touch leave it to the engine.
-    fn play(&mut self, note: u8, on: bool, vel: Option<f32>) {
+    /// Returns true when the strike starts a note.
+    fn play(&mut self, note: u8, on: bool, vel: Option<f32>) -> bool {
+        if !on {
+            self.melodic_inputs.remove(&note);
+        }
         let sustained = self.sustained.iter().position(|key| *key == note).map(|at| self.sustained.swap_remove(at));
         if on && sustained.is_some() {
             self.sound(note, false, None);
         } else if !on && !self.pedal.is_empty() && self.held.iter().any(|held| held.0 == note) {
             self.sustained.push(note);
-            return;
+            return false;
         }
-        self.sound(note, on, vel);
+        self.sound(note, on, vel)
     }
 
     /// The sustain pedal of MIDI channel `channel` went down, or came up: with no pedal down any
@@ -1822,14 +1829,14 @@ impl LoopcraftApp {
     /// engine's `record.key`. With Record as steps on, the strike is written as it goes down,
     /// where it was played (the engine puts it on the nearest step), and its release writes nothing;
     /// one struck outside the take is not written at all.
-    fn sound(&mut self, note: u8, on: bool, vel: Option<f32>) {
+    fn sound(&mut self, note: u8, on: bool, vel: Option<f32>) -> bool {
         let (tick, rolling, now) = (self.transport.tick, self.rolling(), self.now);
         let grid = self.snap_grid(STEP, self.session.project.bar_ticks());
         let key = |channel: usize| json!({"channel": channel, "key": note, "on": on, "vel": vel, "seconds": now, "grid": grid});
         match (on, self.held.iter().position(|h| h.0 == note)) {
             (true, None) => {
                 let channel = self.session.channel;
-                let Some(ch) = self.session.project.channels.get(channel) else { return };
+                let Some(ch) = self.session.project.channels.get(channel) else { return false };
                 let held = self.session.live.hold_channel(ch.id);
                 self.exec("record.key", key(channel));
                 // Playback that started in this frame's input (this key ending a wait for input, an
@@ -1850,12 +1857,13 @@ impl LoopcraftApp {
                     self.record_note(note, held.clone(), at, at, vel);
                 }
                 self.held.push((note, held, start, vel));
+                return true;
             }
             (false, Some(at)) => {
                 let (note, channel, start, vel) = self.held.remove(at);
                 let Some(index) = channel.index(&self.session.project) else {
                     self.session.live.release_key();
-                    return;
+                    return false;
                 };
                 self.exec("record.key", key(index));
                 if self.recording
@@ -1868,6 +1876,7 @@ impl LoopcraftApp {
             }
             _ => {}
         }
+        false
     }
 
     /// Notes from the MIDI inputs play and record as the typing keyboard's do, at their own
@@ -1878,10 +1887,11 @@ impl LoopcraftApp {
     /// linked wheel or pedal then neither bends nor holds); an external clock moves the transport.
     fn midi_input(&mut self) {
         let events = self.settings.midi_events();
-        self.route_midi(events);
+        self.route_midi(events, None);
     }
 
-    fn route_midi(&mut self, events: Vec<(Arc<str>, midi::MidiEvent)>) {
+    /// When draining old connections, disabled ports may only release keys and lift sustain.
+    fn route_midi(&mut self, events: Vec<(Arc<str>, midi::MidiEvent)>, enabled: Option<&std::collections::BTreeSet<String>>) {
         // The wheel bends the selected channel: one bent before goes back to its middle.
         if let Some((old, _)) = self.bent.filter(|(old, _)| *old != self.session.channel) {
             self.bent = None;
@@ -1892,6 +1902,16 @@ impl LoopcraftApp {
         let (mut moved, mut pressed, mut bend) = (Vec::<(midi::MidiControl, usize)>::new(), Vec::<(Option<u8>, f32)>::new(), None);
         let mut routing = None;
         for (port, event) in events {
+            if enabled.is_some_and(|ports| !ports.contains(&*port)) {
+                match event {
+                    midi::MidiEvent::Note(note) if note.vel == 0 => {}
+                    midi::MidiEvent::Control(control) if control.pedal() == Some(false) => {
+                        self.pedal(control.channel, false);
+                        continue;
+                    }
+                    _ => continue,
+                }
+            }
             match event {
                 midi::MidiEvent::Note(note) if rack::release(self, &port, note) || perform::midi(self, note) || rack::midi(self, &port, note) => {}
                 midi::MidiEvent::Note(note) => {
@@ -1899,7 +1919,9 @@ impl LoopcraftApp {
                     if note.vel > 0 {
                         self.settings.struck.insert(port.clone(), note.vel);
                     }
-                    self.play(note.key, vel > 0, Some(f32::from(vel) / 127.0));
+                    if self.play(note.key, vel > 0, Some(f32::from(vel) / 127.0)) {
+                        self.melodic_inputs.insert(note.key, (port, note.channel));
+                    }
                 }
                 midi::MidiEvent::Control(control) => {
                     let routing = routing.get_or_insert_with(|| controllers::Routing::new(self));

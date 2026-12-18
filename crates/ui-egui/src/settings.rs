@@ -480,25 +480,21 @@ fn sync(app: &mut LoopcraftApp, ctx: &egui::Context) {
         let mut pending = midi.poll();
         // With the old connections closed, collect their last callbacks before a new
         // connection can send anything under the same port name.
-        if let Err(e) = midi.open(&BTreeSet::new()) {
-            app.status = format!("MIDI input: {e}");
-        }
+        let mut error = midi.open(&BTreeSet::new()).err();
         pending.extend(midi.poll());
-        pending.retain(|(port, event)| {
-            prefs.midi_inputs.contains(&**port)
-                || matches!(event, MidiEvent::Note(note) if note.vel == 0)
-                || matches!(event, MidiEvent::Control(control) if control.pedal() == Some(false))
-        });
         // A port that is switched on but not connected is no error: it is simply not heard.
         if !prefs.midi_inputs.is_empty()
             && let Err(e) = midi.open(&prefs.midi_inputs)
         {
-            app.status = format!("MIDI input: {e}");
+            error = Some(e);
         }
         app.settings.midi_applied = Some(prefs.midi_inputs.clone());
-        app.route_midi(pending);
+        app.route_midi(pending, Some(&prefs.midi_inputs));
         // Every connection was made again: the rack preview lets go of what it held through that.
         crate::rack::release_all(app);
+        if let Some(e) = error {
+            app.status = format!("MIDI input: {e}");
+        }
     }
     if app.settings.midi_out_applied.as_ref() != Some(&prefs.midi_output_port)
         && let Some(midi) = app.settings.midi_out.as_mut()
@@ -1855,6 +1851,8 @@ mod tests {
         play(&mut app, "Keys", [0x80, 62, 0]);
         play(&mut app, "Pads", [0x90, 64, 100]);
         assert_eq!(settled(&app), 3);
+        app.exec("options.midiRemote", json!({"on": true}));
+        app.exec("controller.learn", json!({"target": {"type": "tempo"}}));
         queue("Keys", [0x80, 60, 0]);
         queue("Keys", [0xB0, 64, 0]);
         queue("Keys", [0x90, 62, 100]);
@@ -1864,6 +1862,21 @@ mod tests {
         assert_eq!((settled(&app), app.held.iter().map(|held| held.0).collect::<Vec<_>>()), (1, vec![64]));
         play(&mut app, "Pads", [0x80, 64, 0]);
         assert_eq!((settled(&app), app.held.len()), (0, 0));
+        assert_eq!(app.session.controllers.learning.len(), 1);
+        play(&mut app, "Pads", [0xB0, 11, 127]);
+        assert!(app.session.project.controllers.iter().any(|link| link.cc == 11));
+
+        // A newly enabled port can deliver a preview release whose strike we never received.
+        play(&mut app, "Pads", [0x90, 48, 100]);
+        app.exec("options.set", json!({"midi_inputs": ["Keys", "Pads"]}));
+        sync(&mut app, &ctx);
+        play(&mut app, "Keys", [0x89, 48, 0]);
+        assert_eq!(settled(&app), 1);
+        app.exec("options.set", json!({"midi_rack_preview": 1}));
+        play(&mut app, "Keys", [0x80, 48, 0]);
+        assert_eq!(settled(&app), 1);
+        play(&mut app, "Pads", [0x80, 48, 0]);
+        assert_eq!(settled(&app), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1959,7 +1972,7 @@ mod tests {
     #[test]
     fn the_rack_preview_picker_is_told_by_its_name_and_channel() {
         use egui::accesskit::Role;
-        use egui_kittest::kittest::{NodeT, Queryable};
+        use egui_kittest::kittest::Queryable;
         let dir = sandbox("midi-rack-preview");
         let mut rig = crate::rig::Rig::with(loopcraft_engine::Session::default(), 1.0 / 60.0);
         rig.run("options.midi", json!({}));

@@ -239,11 +239,13 @@ pub(crate) fn release_all(app: &mut LoopcraftApp) {
 
 /// A key going down on the rack preview's MIDI channel (Settings ▸ MIDI) plays the channel it
 /// lands on ([`preview_channel`]) at the pitch its steps play, until it comes up ([`release`]).
-/// Whether the key was the preview's: a keyboard plays the others, and the keys let go that the
-/// preview did not take.
+/// A release on this channel belongs to melodic playback only if that input started the note.
 pub(crate) fn midi(app: &mut LoopcraftApp, port: &Arc<str>, note: MidiNote) -> bool {
-    if prefs::rack_preview_channel() != Some(note.channel) || note.vel == 0 {
+    if prefs::rack_preview_channel() != Some(note.channel) {
         return false;
+    }
+    if note.vel == 0 {
+        return app.melodic_inputs.get(&note.key).is_none_or(|(source, channel)| source != port || *channel != note.channel);
     }
     let target = preview_channel(&app.session, note.key).and_then(|channel| Some((channel, app.session.project.channels.get(channel)?.id)));
     // Each held note of a channel is let go by a hold of its own.
@@ -1196,8 +1198,8 @@ mod tests {
     /// The pitch the app sounds, in Hz, from what it renders next (0 in silence).
     fn pitch(app: &LoopcraftApp) -> f32 {
         let rate = loopcraft_engine::DEFAULT_SAMPLE_RATE;
-        let mut block = vec![0.0f32; 2 * (rate / 10.0) as usize];
-        // The second tenth of a second, past the attack.
+        let mut block = vec![0.0f32; 2 * (rate / 4.0) as usize];
+        // A quarter second past the attack resolves zero crossings to within 2 Hz.
         app.session.with_renderer(|r| (0..2).for_each(|_| r.render(&mut block)));
         let left: Vec<f32> = block.iter().step_by(2).copied().collect();
         if left.iter().all(|s| s.abs() < 1e-3) {
