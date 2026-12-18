@@ -1877,6 +1877,11 @@ impl LoopcraftApp {
     /// bends the selected channel and key pressure goes to its hosted instrument. Controllers move what they are linked to (a
     /// linked wheel or pedal then neither bends nor holds); an external clock moves the transport.
     fn midi_input(&mut self) {
+        let events = self.settings.midi_events();
+        self.route_midi(events);
+    }
+
+    fn route_midi(&mut self, events: Vec<(Arc<str>, midi::MidiEvent)>) {
         // The wheel bends the selected channel: one bent before goes back to its middle.
         if let Some((old, _)) = self.bent.filter(|(old, _)| *old != self.session.channel) {
             self.bent = None;
@@ -1886,7 +1891,7 @@ impl LoopcraftApp {
         // the renderer from the MIDI thread when that is too loose.
         let (mut moved, mut pressed, mut bend) = (Vec::<(midi::MidiControl, usize)>::new(), Vec::<(Option<u8>, f32)>::new(), None);
         let mut routing = None;
-        for (port, event) in self.settings.midi_events() {
+        for (port, event) in events {
             match event {
                 midi::MidiEvent::Note(note) if rack::release(self, &port, note) || perform::midi(self, note) || rack::midi(self, &port, note) => {}
                 midi::MidiEvent::Note(note) => {

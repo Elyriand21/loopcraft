@@ -47,8 +47,6 @@ pub(crate) struct State {
     midi: Option<Box<dyn MidiInputHost>>,
     /// The MIDI input ports last handed to the host to open.
     midi_applied: Option<BTreeSet<String>>,
-    /// What the ports had sent when they were last opened again, heard before what came since.
-    midi_pending: Vec<(std::sync::Arc<str>, MidiEvent)>,
     midi_out: Option<Box<dyn MidiOutputHost>>,
     /// The MIDI output port last handed to the host to open.
     midi_out_applied: Option<String>,
@@ -107,7 +105,6 @@ impl State {
             said: None,
             midi: None,
             midi_applied: None,
-            midi_pending: Vec::new(),
             midi_out: None,
             midi_out_applied: None,
             system_host: None,
@@ -166,9 +163,7 @@ impl State {
 
     /// What arrived on the MIDI inputs since the last frame.
     pub fn midi_events(&mut self) -> Vec<(std::sync::Arc<str>, MidiEvent)> {
-        let mut events = std::mem::take(&mut self.midi_pending);
-        events.extend(self.midi.as_mut().map(|host| host.poll()).unwrap_or_default());
-        events
+        self.midi.as_mut().map(|host| host.poll()).unwrap_or_default()
     }
 
     /// Sends one message to the MIDI output port, where there is one.
@@ -482,17 +477,26 @@ fn sync(app: &mut LoopcraftApp, ctx: &egui::Context) {
     if app.settings.midi_applied.as_ref() != Some(&prefs.midi_inputs)
         && let Some(midi) = app.settings.midi.as_mut()
     {
-        // What the ports sent before they close is heard first; of a port switched off, only the
-        // keys let go, so that what it played ends and nothing new starts.
         let mut pending = midi.poll();
-        pending.retain(|(port, event)| prefs.midi_inputs.contains(&**port) || matches!(event, MidiEvent::Note(note) if note.vel == 0));
+        // With the old connections closed, collect their last callbacks before a new
+        // connection can send anything under the same port name.
+        if let Err(e) = midi.open(&BTreeSet::new()) {
+            app.status = format!("MIDI input: {e}");
+        }
+        pending.extend(midi.poll());
+        pending.retain(|(port, event)| {
+            prefs.midi_inputs.contains(&**port)
+                || matches!(event, MidiEvent::Note(note) if note.vel == 0)
+                || matches!(event, MidiEvent::Control(control) if control.pedal() == Some(false))
+        });
         // A port that is switched on but not connected is no error: it is simply not heard.
-        if let Err(e) = midi.open(&prefs.midi_inputs) {
+        if !prefs.midi_inputs.is_empty()
+            && let Err(e) = midi.open(&prefs.midi_inputs)
+        {
             app.status = format!("MIDI input: {e}");
         }
         app.settings.midi_applied = Some(prefs.midi_inputs.clone());
-        app.settings.midi_pending = pending;
-        app.midi_input();
+        app.route_midi(pending);
         // Every connection was made again: the rack preview lets go of what it held through that.
         crate::rack::release_all(app);
     }
@@ -1760,6 +1764,7 @@ mod tests {
     struct Plugged {
         failing: Rc<RefCell<BTreeSet<String>>>,
         sent: Rc<RefCell<Vec<(&'static str, [u8; 3])>>>,
+        on_open: Rc<RefCell<Option<(&'static str, [u8; 3])>>>,
     }
 
     impl MidiInputHost for Plugged {
@@ -1769,6 +1774,9 @@ mod tests {
 
         fn open(&mut self, ports: &BTreeSet<String>) -> Result<(), String> {
             let failed: Vec<String> = ports.intersection(&self.failing.borrow()).map(|port| format!("{port}: in use")).collect();
+            if let Some(event) = self.on_open.borrow_mut().take_if(|(port, _)| ports.contains(*port) && !self.failing.borrow().contains(*port)) {
+                self.sent.borrow_mut().push(event);
+            }
             if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
         }
 
@@ -1807,16 +1815,26 @@ mod tests {
         sync(&mut app, &ctx);
         play(&mut app, "Keys", [0x99, key, 100]);
         play(&mut app, "Pads", [0x99, key, 100]);
-        assert_eq!(settled(&app), 2);
+        play(&mut app, "Keys", [0x90, key, 100]);
+        assert_eq!(settled(&app), 3);
 
         // Keys was unplugged and another device took its name, its key struck again from before
         // still on its way: Rescan connects every port anew, so no key-up of a preview key held
         // through that may come. Every preview note ends, and the late key does not start one.
         queue("Keys", [0x99, key, 100]);
+        *ports.on_open.borrow_mut() = Some(("Pads", [0x99, key, 100]));
         app.settings.rescan();
         sync(&mut app, &ctx);
         app.midi_input();
-        assert_eq!((settled(&app), app.previewed.len()), (0, 0));
+        // The new Pads strike survives cleanup; the old Keys preview release leaves the
+        // ordinary Keys note at the same pitch sounding until its own key-up.
+        assert_eq!(settled(&app), 2);
+        play(&mut app, "Pads", [0x89, key, 0]);
+        assert_eq!(settled(&app), 1);
+        play(&mut app, "Keys", [0x89, key, 0]);
+        assert_eq!(settled(&app), 1);
+        play(&mut app, "Keys", [0x80, key, 0]);
+        assert_eq!(settled(&app), 0);
         // The same where a port that is there fails to open again.
         play(&mut app, "Keys", [0x99, key, 100]);
         assert_eq!(settled(&app), 1);
@@ -1832,9 +1850,13 @@ mod tests {
         // A keyboard's notes on a port switched off: the keys it let go before are let go, and a
         // key it struck is not played. The other port's note sounds on until its own key-up.
         play(&mut app, "Keys", [0x90, 60, 100]);
+        play(&mut app, "Keys", [0xB0, 64, 127]);
+        play(&mut app, "Keys", [0x90, 62, 100]);
+        play(&mut app, "Keys", [0x80, 62, 0]);
         play(&mut app, "Pads", [0x90, 64, 100]);
-        assert_eq!(settled(&app), 2);
+        assert_eq!(settled(&app), 3);
         queue("Keys", [0x80, 60, 0]);
+        queue("Keys", [0xB0, 64, 0]);
         queue("Keys", [0x90, 62, 100]);
         app.exec("options.set", json!({"midi_inputs": ["Pads"]}));
         sync(&mut app, &ctx);

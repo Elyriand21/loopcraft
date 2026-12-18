@@ -208,8 +208,8 @@ pub(crate) struct Previewed {
 
 /// Ends the note a held key of the rack preview plays, on the channel it plays wherever that is
 /// in the rack by now (one that is gone took its note with it).
-fn let_go(app: &mut LoopcraftApp, held: Previewed) {
-    let Some((id, hold)) = held.note else { return };
+fn let_go(app: &mut LoopcraftApp, note: Option<(u32, u8)>) {
+    let Some((id, hold)) = note else { return };
     if let Some(channel) = app.session.project.channels.iter().position(|ch| ch.id == id) {
         app.exec("channel.noteOff", json!({"channel": channel, "hold": hold}));
     }
@@ -223,15 +223,17 @@ pub(crate) fn release(app: &mut LoopcraftApp, port: &str, note: MidiNote) -> boo
         return false;
     };
     let held = app.previewed.swap_remove(at);
-    let_go(app, held);
+    let_go(app, held.note);
     note.vel == 0
 }
 
 /// Ends every note the rack preview holds: the MIDI inputs were connected again, and the key-up
 /// of a key held through that may never come (its device was unplugged, or another took its name).
 pub(crate) fn release_all(app: &mut LoopcraftApp) {
-    for held in std::mem::take(&mut app.previewed) {
-        let_go(app, held);
+    // Keep the key's route until its key-up or next strike, even after its voice has ended.
+    for i in 0..app.previewed.len() {
+        let note = app.previewed[i].note.take();
+        let_go(app, note);
     }
 }
 
