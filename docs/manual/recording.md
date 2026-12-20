@@ -110,8 +110,9 @@ Options that change how a take is made, all in the Options menu:
    press Play. **Tools ▸ One-click audio recording** does all of that at once.
 3. Stop. The take is saved as a WAV file in a `recordings` folder beside the project (in the user
    data folder for a project never saved) and placed in the playlist where the song was, as an
-   audio clip with its own sampler channel: on the armed track, else on the first track with no
-   clips.
+   audio clip with its own sampler channel: on the armed track, else on the first unlocked track
+   that plays (is not muted) and has no clips, else the first unlocked track that plays, else the
+   first unlocked track with no clips, else the first unlocked track.
 
 Audio is recorded into the playlist: in pattern mode the hint bar asks you to switch. With no input
 device the hint bar says so and nothing is recorded; **Tools ▸ Macros ▸ Cancel recording** throws a

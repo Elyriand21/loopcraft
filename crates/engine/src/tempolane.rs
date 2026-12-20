@@ -122,4 +122,16 @@ mod tests {
         let track = s.project.clips.last().map(|clip| clip.track);
         assert!(track.is_some_and(|t| s.project.track_audible(t) && !s.project.tracks[t].locked), "on {track:?}");
     }
+
+    #[test]
+    fn with_no_track_playing_the_tempo_clip_still_goes_on_an_empty_one() {
+        let mut s = Session::default();
+        run(&mut s, "playlist.addClip", json!({"track": 0, "start": 0, "pattern": 0}));
+        for track in 0..s.project.tracks.len() {
+            run(&mut s, "playlist.track", json!({"track": track, "muted": true}));
+        }
+        run(&mut s, "playlist.tempoChange", json!({"tick": 0, "bpm": 75}));
+        let track = s.project.clips.last().map(|clip| clip.track);
+        assert!(track.is_some_and(|t| s.project.clips.iter().filter(|c| c.track == t).count() == 1), "alone on {track:?}");
+    }
 }

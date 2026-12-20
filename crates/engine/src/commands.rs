@@ -878,11 +878,13 @@ pub(crate) fn fits_track(project: &Project, track: usize, source: &ClipSource) -
 
 /// The track a clip that names none goes on: the first that is not locked, plays (is not muted)
 /// and holds nothing, else the first that is not locked and plays, else the first that is not
-/// locked (with every track locked the first, and [`fits_track`] says no).
+/// locked and holds nothing, else the first that is not locked (with every track locked the
+/// first, and [`fits_track`] says no).
 pub(crate) fn free_track(project: &Project) -> usize {
     let open = || (0..project.tracks.len()).filter(|t| !project.tracks.get(*t).is_some_and(|track| track.locked));
     let heard = || open().filter(|t| project.track_audible(*t));
-    heard().find(|t| !project.clips.iter().any(|c| c.track == *t)).or_else(|| heard().next()).or_else(|| open().next()).unwrap_or(0)
+    let empty = |t: &usize| !project.clips.iter().any(|c| c.track == *t);
+    heard().find(empty).or_else(|| heard().next()).or_else(|| open().find(empty)).or_else(|| open().next()).unwrap_or(0)
 }
 
 fn playlist_add_clip(s: &mut Session, p: &Value) -> Result<Value> {
