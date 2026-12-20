@@ -347,11 +347,17 @@ fn typed(text: &str) -> Option<f32> {
 /// The curve level that `text`, typed as [`readout`] shows it, stands for: a choice by its name
 /// (or its number), anything else by its [`typed`] number.
 fn typed_level(project: &Project, target: &Target, text: &str) -> Result<f32> {
-    let choice = match shown(project, target) {
-        Shown::Choice(choices) => choices.iter().position(|name| name.eq_ignore_ascii_case(text.trim())).map(|i| i as f32),
-        _ => None,
-    };
-    level_of(project, target, choice.or_else(|| typed(text)).ok_or_else(|| Error::BadParam(format!("'{text}' is not a number")))?)
+    if let Shown::Choice(choices) = shown(project, target)
+        && let Some(index) = choices.iter().position(|name| name.eq_ignore_ascii_case(text.trim()))
+        && let Some(scale) = project.automation_scale(target)
+    {
+        let value = index as f32;
+        if !(scale.min..=scale.max).contains(&value) {
+            return Err(Error::BadParam(format!("'{text}' is outside the target's automation range")));
+        }
+        return Ok(scale.level(value));
+    }
+    level_of(project, target, typed(text).ok_or_else(|| Error::BadParam(format!("'{text}' is not a number")))?)
 }
 
 // ---- commands ----
@@ -828,6 +834,17 @@ mod tests {
             assert_eq!(shown(&s, clip), read, "{name}");
         }
         assert!(s.execute("automation.pointValue", &json!({"automation": 0, "index": 1, "name": "Notch"})).is_err());
+    }
+
+    #[test]
+    fn a_choice_outside_the_automation_range_leaves_the_point_unchanged() {
+        let mut s = Session::default();
+        let channel = run(&mut s, "channel.add", json!({"kind": "slicer"}))["id"].clone();
+        let target = json!({"type": "channel-param", "channel": channel, "param": loopcraft_project::slicer::MODE});
+        run(&mut s, "automation.add", json!({"target": target, "points": [[0, 0.0]]}));
+        let before = points(&s);
+        assert!(s.execute("automation.pointValue", &json!({"automation": 0, "index": 0, "name": "Markers"})).is_err());
+        assert_eq!(points(&s), before);
     }
 
     #[test]
