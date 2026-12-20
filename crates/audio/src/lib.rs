@@ -2075,14 +2075,19 @@ impl Renderer {
             self.anchor();
             // A marker that acts, or a jump that waits, cuts the stretch short where it lies.
             let stop = self.next_stop(end);
-            let end = stop.map_or(end, |(at, _)| Some(end.map_or(at, |end| end.min(at))));
-            let left = end.map_or(usize::MAX, |e| (((e - self.pos) / tps).ceil() as usize).max(1));
+            let stretch_end = stop.map_or(end, |(at, _)| Some(end.map_or(at, |end| end.min(at))));
+            let left = stretch_end.map_or(usize::MAX, |e| (((e - self.pos) / tps).ceil() as usize).max(1));
             let n = (frames - frame).min(left);
             let t1 = self.pos + n as f64 * tps;
             // The stretch's last frame can run past its end: what lies there belongs to after the wrap.
-            let until = end.map_or(t1, |e| t1.min(e));
+            let until = stretch_end.map_or(t1, |e| t1.min(e));
             if self.metronome {
-                self.click(self.pos, until, frame, tps, None);
+                // A recording marker lets playback run on from t1, even when its last frame straddles the beat.
+                let click_end = match stop {
+                    Some((_, Some(i))) if self.project.markers[i].kind == MarkerKind::Record => end.map_or(t1, |e| t1.min(e)),
+                    _ => until,
+                };
+                self.click(self.pos, click_end, frame, tps, None);
             }
             // While performing, the stretch is cut where a lane switches, for the switch to fall there.
             let mut at = self.pos;

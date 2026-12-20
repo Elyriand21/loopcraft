@@ -1465,6 +1465,23 @@ fn the_metronome_clicks_the_loop_point_once_across_blocks() {
 }
 
 #[test]
+fn the_metronome_clicks_once_at_a_recording_marker() {
+    let marker = loopcraft_project::Marker { tick: PPQ, kind: MarkerKind::Record, ..Default::default() };
+    let p = Arc::new(Project { tempo: 123.0, markers: vec![marker], ..Project::default() });
+    let mut r = Renderer::new(p.clone(), bank(), 44100.0);
+    r.mode = PlayMode::Song;
+    r.loop_range = Some((0.0, f64::from(4 * PPQ)));
+    r.metronome = true;
+    r.seek(f64::from(PPQ - 1));
+    r.play();
+    let tps = r.ticks_per_sample(p.tempo);
+    r.advance(&p.channels, 512, tps);
+    assert!(r.take_record());
+    let starts: Vec<_> = r.clicks.iter().map(|click| click.0).collect();
+    assert_eq!(starts, [(1.0 / tps) as usize]);
+}
+
+#[test]
 fn the_host_reports_how_long_a_block_took() {
     let mut r = Renderer::new(Arc::new(Project::default()), bank(), 48000.0);
     // Half of the 10 ms the block plays for.
