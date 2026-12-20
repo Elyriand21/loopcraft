@@ -594,6 +594,27 @@ fn a_submenu_entry_is_read_as_a_menu_item_with_a_popup_and_whether_it_is_open() 
 }
 
 #[test]
+fn assistive_technology_opens_a_submenu_by_expanding_its_entry_and_closes_it_by_collapsing_it() {
+    use egui::accesskit::{Action, ActionRequest};
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let mut rig = rig(bare());
+    let expanded = |rig: &Rig| rig.h.get_by_label("Export").accesskit_node().data().is_expanded();
+    let act = |rig: &mut Rig, action: Action| {
+        let (target_node, target_tree) = rig.h.get_by_label("Export").accesskit_node().locate();
+        rig.h.event(egui::Event::AccessKitActionRequest(ActionRequest { action, target_node, target_tree, data: None }));
+        rig.frames(3);
+    };
+    rig.click("menu.file");
+    assert!(!rig.has("menu.file.export"));
+    act(&mut rig, Action::Expand);
+    assert!(rig.has("menu.file.export"), "expanding File ▸ Export opens it");
+    assert_eq!(expanded(&rig), Some(true));
+    act(&mut rig, Action::Collapse);
+    assert!(!rig.has("menu.file.export"), "collapsing File ▸ Export closes it");
+    assert_eq!(expanded(&rig), Some(false));
+}
+
+#[test]
 fn presets_of_ones_own_are_saved_asked_about_loaded_renamed_and_deleted_in_the_plugin_window() {
     use loopcraft_engine::userpresets;
     use loopcraft_project::PluginKind;

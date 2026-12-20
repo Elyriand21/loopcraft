@@ -167,6 +167,8 @@ struct Entry {
     kind: Menu,
     letter: Option<char>,
     enabled: bool,
+    /// Whether the submenu it opens is open ([`Focus::opens`]).
+    open: bool,
 }
 
 /// The keys that move a cursor: a canvas with commands of its own takes them, whatever is held, as well.
@@ -404,6 +406,22 @@ impl Focus {
         self.tabbed = std::mem::replace(&mut self.tab, tab.is_some());
         std::mem::swap(&mut self.entries, &mut self.entries_last);
         self.entries.clear();
+        // Assistive technology opens and closes a submenu by expanding and collapsing its entry;
+        // egui opens and closes it on a click, so that is what such a request becomes.
+        let subs = &self.entries_last;
+        ctx.input_mut(|i| {
+            for event in &mut i.events {
+                let Event::AccessKitActionRequest(request) = event else { continue };
+                let expand = match request.action {
+                    Action::Expand => true,
+                    Action::Collapse => false,
+                    _ => continue,
+                };
+                if subs.iter().any(|entry| entry.kind == Menu::Sub && entry.enabled && entry.open != expand && entry.id.accesskit_id() == request.target_node) {
+                    request.action = Action::Click;
+                }
+            }
+        });
         let canvas = self.canvas_next.take().filter(|(id, _)| Some(*id) == at);
         self.canvas = canvas.map(|(id, _)| id);
         self.canvas_takes = self.canvas_takes_next.take();
@@ -643,7 +661,15 @@ impl Focus {
     /// [`Self::entry`] for an entry read at `at` rather than where it is drawn (see [`Entry::at`]).
     pub fn entry_at(&mut self, resp: &Response, label: &str, kind: Menu, at: egui::Pos2) {
         let letter = label.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_ascii_uppercase());
-        self.entries.push(Entry { id: resp.id, layer: resp.layer_id, at, kind, letter, enabled: resp.enabled() });
+        self.entries.push(Entry { id: resp.id, layer: resp.layer_id, at, kind, letter, enabled: resp.enabled(), open: false });
+    }
+
+    /// The submenu the entry `id` opens is `open`: assistive technology that expands or collapses
+    /// the entry next frame opens or closes it.
+    pub fn opens(&mut self, id: Id, open: bool) {
+        if let Some(entry) = self.entries.iter_mut().rev().find(|entry| entry.id == id) {
+            entry.open = open;
+        }
     }
 
     /// Opens the menu of the bar's title `title` with the keyboard on its first entry, closing

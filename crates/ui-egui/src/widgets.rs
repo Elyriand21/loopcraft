@@ -215,13 +215,16 @@ pub fn submenu(app: &mut LoopcraftApp, ui: &Ui, id: &str, label: &str, entry: &R
 }
 
 /// Tells assistive technology that the entry `entry` of the open menu in `ui` opens a submenu: a
-/// menu item with a popup menu, expanded while that submenu is open.
-pub fn tell_submenu(app: &LoopcraftApp, ui: &Ui, entry: &Response) {
+/// menu item with a popup menu, expanded while that submenu is open, that expanding opens and
+/// collapsing closes ([`focus::Focus::opens`]).
+pub fn tell_submenu(app: &mut LoopcraftApp, ui: &Ui, entry: &Response) {
     let open = egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item == Some(egui::containers::menu::SubMenu::id_from_widget_id(entry.id)));
+    app.focus.opens(entry.id, open);
     access(app, ui, entry.id, |node| {
         node.set_role(Role::MenuItem);
         node.set_has_popup(egui::accesskit::HasPopup::Menu);
         node.set_expanded(open);
+        node.add_action(if open { egui::accesskit::Action::Collapse } else { egui::accesskit::Action::Expand });
     });
 }
 
