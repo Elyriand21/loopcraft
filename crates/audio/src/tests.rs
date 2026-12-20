@@ -1444,6 +1444,50 @@ fn the_metronome_accents_the_bar_of_the_time_signature() {
 }
 
 #[test]
+fn the_metronome_clicks_the_loop_point_once_across_blocks() {
+    let p = Project { tempo: 120.0, ..Project::default() };
+    let mut r = Renderer::new(Arc::new(p), bank(), 44100.0);
+    r.metronome = true;
+    r.play();
+    let (project, tps) = (r.project.clone(), r.ticks_per_sample(120.0));
+    let (mut starts, mut played) = (Vec::new(), 0);
+    // Eight seconds of 512-frame blocks: the one-bar pattern wraps three times, mid-block.
+    while played < 44100 * 8 {
+        r.clicks.clear();
+        r.advance(&project.channels, 512, tps);
+        starts.extend(r.clicks.iter().map(|c| (c.0 + played, c.2 > 1000.0)));
+        played += 512;
+    }
+    // Sixteen beats and the downbeat that starts the fifth pass, in the last block.
+    assert_eq!(starts.len(), 17, "one click a beat: {starts:?}");
+    assert!(starts.windows(2).all(|w| w[1].0.abs_diff(w[0].0 + 22050) < 2), "a beat apart: {starts:?}");
+    assert!(starts.iter().enumerate().all(|(i, c)| c.1 == (i % 4 == 0)), "the bar accented: {starts:?}");
+}
+
+#[test]
+fn the_metronome_clicks_once_at_markers_that_let_playback_continue() {
+    for kind in [MarkerKind::Record, MarkerKind::Jump] {
+        let marker = loopcraft_project::Marker { tick: PPQ, kind, to: 0, ..Default::default() };
+        let p = Arc::new(Project { tempo: 123.0, markers: vec![marker], jumps: loopcraft_project::perform::Quantize::Bar, ..Project::default() });
+        let mut r = Renderer::new(p.clone(), bank(), 44100.0);
+        r.mode = PlayMode::Song;
+        r.loop_range = Some((0.0, f64::from(4 * PPQ)));
+        r.metronome = true;
+        r.seek(f64::from(PPQ - 1));
+        r.play();
+        let tps = r.ticks_per_sample(p.tempo);
+        r.advance(&p.channels, 512, tps);
+        if kind == MarkerKind::Jump {
+            assert_eq!(r.jump, Some((f64::from(4 * PPQ), 0.0)));
+        } else {
+            assert!(r.take_record());
+        }
+        let starts: Vec<_> = r.clicks.iter().map(|click| click.0).collect();
+        assert_eq!(starts, [(1.0 / tps) as usize], "{kind:?}");
+    }
+}
+
+#[test]
 fn the_host_reports_how_long_a_block_took() {
     let mut r = Renderer::new(Arc::new(Project::default()), bank(), 48000.0);
     // Half of the 10 ms the block plays for.
