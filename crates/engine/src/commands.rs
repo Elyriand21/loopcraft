@@ -255,7 +255,7 @@ pub const CORE: &[Command] = &[
         "New automation clip",
         "",
         "",
-        "target ({type: channel-volume|channel-pan|channel-param|insert-volume|insert-pan|effect-mix|effect-param|channel-plugin-param|effect-plugin-param|tempo, channel (id) | insert, slot?, param? (index), id? (an installed plugin's parameter id)}; tempo spans 10–522 BPM; a stretched audio clip under it follows the curve), name?, points? ([[tick, value 0–1], …]; else flat, a new target at its present value), place? (also put it on the first free playlist track)",
+        "target ({type: channel-volume|channel-pan|channel-param|insert-volume|insert-pan|effect-mix|effect-param|channel-plugin-param|effect-plugin-param|tempo, channel (id) | insert, slot?, param? (index), id? (an installed plugin's parameter id)}; tempo spans 10–522 BPM; a stretched audio clip under it follows the curve), name?, points? ([[tick, value 0–1], …]; else flat, a new target at its present value), place? (also put it in the playlist on a track picked as record.import picks one: the first unlocked track that plays (neither it nor its track group muted) with no clips first)",
         automation_add,
     ),
     cmd("automation.points", "Set automation points", "", "", "automation, points ([[tick, value 0–1], …])", automation_points),
