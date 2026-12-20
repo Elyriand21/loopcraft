@@ -332,6 +332,9 @@ pub struct Session {
     /// How many times playlist tracks have been put elsewhere: by a command (insert, delete,
     /// move) or by an undo or redo of such a step. A command or script that changed it is one.
     pub(crate) track_edits: u64,
+    /// How many undo and redo steps have been taken: a script that took one leaves the history as
+    /// its commands left it, as by hand.
+    pub(crate) history_steps: u64,
     /// Shared with the audio callback.
     pub renderer: Arc<Mutex<Renderer>>,
     bank: Arc<SampleBank>,
@@ -416,6 +419,7 @@ impl Session {
             undo: Vec::new(),
             redo: Vec::new(),
             track_edits: 0,
+            history_steps: 0,
             bank,
             restretch: Arc::default(),
             pattern: 0,
@@ -674,6 +678,7 @@ impl Session {
             self.track_edits = self.track_edits.wrapping_add(1);
         }
         to.push((std::mem::replace(&mut self.project, p), label, moves_tracks));
+        self.history_steps = self.history_steps.wrapping_add(1);
         // The step may hold any number of mixer track moves (a script's), and tracks alike look the
         // same in either order: the tracks selected together may be others now.
         self.together.clear();

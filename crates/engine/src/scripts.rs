@@ -486,7 +486,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         Err(fault) => return Err(failed(s, fault)),
     };
     let (before, selected, undo, redo) = (s.project.clone(), (s.pattern, s.channel, s.insert), s.undo.clone(), s.redo.clone());
-    let (armed, track_edits) = (s.view.arrange.armed, s.track_edits);
+    let (armed, track_edits, history_steps) = (s.view.arrange.armed, s.track_edits, s.history_steps);
     let (path, dirty) = (s.path.clone(), s.dirty);
     if s.scripts.depth == 0 {
         s.scripts.left = MAX_STEPS;
@@ -517,7 +517,8 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     };
     // One undo step for all the script did, unless it says otherwise, or it took the project to
     // another file (opened one, saved it under another name): what is undone stays with its file.
-    if !script.each && s.path == path {
+    // A script that undid or redid leaves the history as that left it: its undo is not an edit.
+    if !script.each && s.path == path && s.history_steps == history_steps {
         // A script that only took the armed track elsewhere among tracks like it changed it too.
         let changed = !Arc::ptr_eq(&before, &s.project) && (*before != *s.project || s.view.arrange.armed != armed);
         (s.undo, s.last_drag) = (undo, None);

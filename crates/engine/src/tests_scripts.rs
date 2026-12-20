@@ -290,3 +290,22 @@ fn the_manual_examples_run() {
     }
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[test]
+fn a_script_that_undoes_or_redoes_steps_through_history_as_by_hand() {
+    let mut s = Session::default();
+    let first = s.project.tempo;
+    command(&mut s, "transport.tempo", json!({"bpm": 100}));
+    command(&mut s, "transport.tempo", json!({"bpm": 110}));
+    // Typed into the script output one line at a time, as `loopcraft-cli run -c` runs them too.
+    run(&mut s, "edit.undo");
+    assert_eq!(s.project.tempo, 100.0);
+    assert_eq!(s.history(), (vec!["Set tempo"], vec!["Set tempo"]), "the undo is not a step of its own");
+    run(&mut s, "edit.redo");
+    assert_eq!(s.project.tempo, 110.0, "redo brings back what the script undid");
+    run(&mut s, "edit.undo\nedit.undo");
+    assert_eq!(s.project.tempo, first);
+    run(&mut s, r#"edit.step {"steps": 2}"#);
+    assert_eq!(s.project.tempo, 110.0);
+    assert_eq!(s.history().0.len(), 2);
+}
