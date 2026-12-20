@@ -639,6 +639,7 @@ fn menu_item(app: &mut LoopcraftApp, ui: &mut Ui, id: &str, label: &str) -> bool
 fn tool_submenu(app: &mut LoopcraftApp, ui: &Ui, id: &str, label: &str, entry: &Response) {
     app.register_in(ui, id, entry.rect);
     app.focus.entry_at(entry, label, focus::Menu::Sub, ui.clip_rect().min);
+    widgets::tell_submenu(app, ui, entry);
     if entry.gained_focus() {
         entry.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
     }
