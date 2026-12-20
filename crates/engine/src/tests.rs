@@ -455,6 +455,37 @@ fn versions_revert_metronome_and_view() {
 }
 
 #[test]
+fn concurrent_version_saves_keep_both_projects() {
+    let dir = std::env::temp_dir().join(format!("loopcraft-concurrent-versions-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let original = dir.join("beat.loopproj");
+    run(&mut Session::default(), "file.save", json!({"path": original}));
+    let ready = std::sync::Barrier::new(2);
+    let save = |bpm| {
+        let mut s = Session::default();
+        run(&mut s, "file.open", json!({"path": original}));
+        run(&mut s, "transport.tempo", json!({"bpm": bpm}));
+        ready.wait();
+        let result = run(&mut s, "file.saveNewVersion", json!({}));
+        assert_eq!(json!(s.path), result["path"]);
+        std::path::PathBuf::from(s.path.unwrap())
+    };
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| save(90));
+        let second = save(110);
+        (first.join().unwrap(), second)
+    });
+    let mut paths = [first.clone(), second.clone()];
+    paths.sort();
+    assert_eq!(paths, [dir.join("beat_2.loopproj"), dir.join("beat_3.loopproj")]);
+    for (path, bpm) in [(first, 90.0), (second, 110.0)] {
+        let saved: Project = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved.tempo, bpm);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn editing_several_notes_at_once() {
     let mut s = Session::default();
     for (start, key) in [(0, 60), (30, 62), (50, 64), (96, 65)] {
