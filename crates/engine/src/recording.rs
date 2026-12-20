@@ -61,7 +61,7 @@ pub const COMMANDS: &[Command] = &[
         "Place an audio file as a take",
         "",
         "",
-        "path, tick? (0), track? (the first unlocked track that plays (neither it nor its track group muted) with no clips, else the first unlocked one that plays, else the first unlocked one with no clips, else the first unlocked one), muted?, group? (the clip's group), insert? (the mixer track its channel plays into; the one the track is linked to when omitted, its own when null)",
+        "path, tick? (0), track? (the first unlocked track that plays (neither it nor its track group muted; a soloed track plays even when its group is muted) with no clips, else the first unlocked one that plays, else the first unlocked one with no clips, else the first unlocked one), muted?, group? (the clip's group), insert? (the mixer track its channel plays into; the one the track is linked to when omitted, its own when null)",
         record_import,
     ),
     no_history(cmd("options.monitorInput", "Monitor input", "Options/Monitor input", "", "on? (toggles when omitted)", |s, p| {
