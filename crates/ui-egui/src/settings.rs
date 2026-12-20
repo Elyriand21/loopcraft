@@ -1646,6 +1646,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_combination_runs_only_the_command_it_is_bound_to() {
+        let dir = sandbox("exact-keys");
+        let ctx = egui::Context::default();
+        let mut app = LoopcraftApp::new(loopcraft_engine::Session::default());
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        app.exec("transport.tempo", json!({"bpm": 150}));
+        // A Shift or Alt that Ctrl+Z does not name makes another combination: it does not undo.
+        press(&mut app, &ctx, Key::Z, ctrl | Modifiers::ALT);
+        assert_eq!(app.session.project.tempo, 150.0);
+        // With Redo moved, its old combination is bound to nothing and does nothing.
+        app.exec("options.shortcut", json!({"command": "edit.redo", "shortcut": "Ctrl+Y"}));
+        release(&ctx, Key::Z);
+        press(&mut app, &ctx, Key::Z, ctrl | Modifiers::SHIFT);
+        assert_eq!(app.session.project.tempo, 150.0);
+        // The combinations it is bound to still run it.
+        release(&ctx, Key::Z);
+        press(&mut app, &ctx, Key::Z, ctrl);
+        assert_ne!(app.session.project.tempo, 150.0);
+        press(&mut app, &ctx, Key::Y, ctrl);
+        assert_eq!(app.session.project.tempo, 150.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Two ports, "Keys" and "Pads"; a port delivers only while it is open.
     #[derive(Clone, Default)]
     struct Ports {

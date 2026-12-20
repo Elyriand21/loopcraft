@@ -1655,7 +1655,17 @@ impl LoopcraftApp {
             // In a text field Ctrl/Cmd+C, X and V are the field's (a browser sends their keys too).
             let field_s = typing && prefs::clipboard(&control::format_shortcut(shortcut.modifiers, shortcut.logical_key));
             let kept = if typing { !shortcut.modifiers.command || field_s } else { own };
-            if kept || !ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
+            if kept {
+                continue;
+            }
+            // Only the modifiers it names, as on the grids: egui's `consume_shortcut` lets through a
+            // Shift or Alt it does not name, and Ctrl+Shift+Z would undo once Redo is moved.
+            let pressed = ctx.input_mut(|i| {
+                let before = i.events.len();
+                i.events.retain(|e| !matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if focus::matches(&shortcut, *modifiers, *key)));
+                i.events.len() < before
+            });
+            if !pressed {
                 continue;
             }
             match target {
