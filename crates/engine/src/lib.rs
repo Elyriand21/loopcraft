@@ -674,6 +674,7 @@ impl Session {
             self.track_edits = self.track_edits.wrapping_add(1);
         }
         to.push((std::mem::replace(&mut self.project, p), label, moves_tracks));
+        self.last_drag = None;
         self.scripts.stepped = self.scripts.stepped.wrapping_add(1);
         // The step may hold any number of mixer track moves (a script's), and tracks alike look the
         // same in either order: the tracks selected together may be others now.
