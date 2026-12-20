@@ -68,7 +68,8 @@ A click on the piano roll's ruler places the cursor. Nothing has to be playing.
 ### Recording into the song
 
 In song mode the notes go into the selected pattern, and the pattern goes into the playlist where
-playback began, on the first free track. To choose the track, place an empty clip of the pattern
+playback began, on a free track (chosen as for an audio take: see
+[Recording audio](#recording-audio)). To choose the track, place an empty clip of the pattern
 there first: the take records into it and the clip grows to fit what you play, with no second clip.
 While **Record** is armed, playback can continue past the last clip. An End marker still sets the
 song boundary. Stop finishes held and sustained notes. If the song loops back before the take’s
