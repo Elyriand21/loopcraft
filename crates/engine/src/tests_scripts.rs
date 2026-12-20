@@ -332,20 +332,20 @@ fn the_manual_examples_run() {
 }
 
 #[test]
-fn a_script_that_undoes_or_redoes_steps_through_history_as_by_hand() {
+fn a_script_that_undoes_starts_new_steps_after_an_earlier_drag() {
+    // A drag made by hand before the script does not swallow the script's edit with the same key.
     let mut s = Session::default();
     let first = s.project.tempo;
-    command(&mut s, "transport.tempo", json!({"bpm": 100}));
-    command(&mut s, "transport.tempo", json!({"bpm": 110}));
-    // Typed into the script output one line at a time, as `loopcraft-cli run -c` runs them too.
-    run(&mut s, "edit.undo");
-    assert_eq!(s.project.tempo, 100.0);
-    assert_eq!(s.history(), (vec!["Set tempo"], vec!["Set tempo"]), "the undo is not a step of its own");
-    run(&mut s, "edit.redo");
-    assert_eq!(s.project.tempo, 110.0, "redo brings back what the script undid");
-    run(&mut s, "edit.undo\nedit.undo");
+    command(&mut s, "transport.tempo", json!({"bpm": 100, "drag": "tempo"}));
+    run(&mut s, "edit.undo\ntransport.tempo {\"bpm\": 110, \"drag\": \"tempo\"}");
+    command(&mut s, "edit.undo", json!({}));
     assert_eq!(s.project.tempo, first);
-    run(&mut s, r#"edit.step {"steps": 2}"#);
+    command(&mut s, "edit.redo", json!({}));
     assert_eq!(s.project.tempo, 110.0);
-    assert_eq!(s.history().0.len(), 2);
+    // Edits after a scripted undo are each undone on their own.
+    run(&mut s, "edit.undo\ntransport.tempo {\"bpm\": 120}\ntransport.tempo {\"bpm\": 130}");
+    command(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.project.tempo, 120.0);
+    command(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.project.tempo, first);
 }
