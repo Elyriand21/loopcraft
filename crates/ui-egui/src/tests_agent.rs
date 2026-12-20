@@ -53,9 +53,13 @@ fn a_double_click_does_what_the_hints_promise() {
     rig.key("Enter");
     assert_eq!((rig.app().session.project.mixer[1].name.as_str(), rig.has("prompt.text")), ("Drums", false));
 
-    // So do a playlist track's name and a time marker; Escape leaves them as they were.
+    // So do a playlist track's name and a time marker's menu; Escape leaves them as they were.
     for (id, title) in [("playlist.track1.name", "Rename track"), ("playlist.marker0", "Rename marker")] {
-        rig.double_click(id);
+        if id == "playlist.marker0" {
+            rig.pick(rig.rect(id).center(), "playlist.marker.menu", "rename");
+        } else {
+            rig.double_click(id);
+        }
         assert_eq!(rig.app().prompt.as_ref().map(|prompt| prompt.title.as_str()), Some(title), "{id}");
         rig.text("Other");
         rig.key("Escape");
@@ -512,6 +516,40 @@ fn a_count_in_comes_before_the_take_and_loop_record_replaces_lap_by_lap() {
     rig.run("transport.stop", json!({}));
     rig.run("edit.undo", json!({}));
     assert_eq!(notes(&rig), [(0, 59, STEP)], "the whole take is one undo step");
+}
+
+#[test]
+fn a_count_in_of_two_bars_in_three_four_waits_six_beats_and_keeps_nothing_played_in_it() {
+    let mut session = bare();
+    session.execute("transport.tempo", &json!({"bpm": 120})).unwrap();
+    session.execute("pattern.timeSignature", &json!({"name": "3/4"})).unwrap();
+    let mut rig = rig(session);
+    use loopcraft_engine::recopts::LeadIn;
+
+    // The count-in switch's right-click menu chooses the bars, and turns it on.
+    let switch = rig.rect("options.precount").center();
+    rig.click_at(switch, json!({"button": "secondary"}));
+    rig.click("options.precount.menu.2Bars");
+    assert_eq!((rig.app().session.record.precount, rig.app().session.record.precount_bars), (true, 2), "{}", rig.app().status);
+
+    // Two bars of three beats are three seconds: a note played and let go in them is not kept.
+    let start = 96;
+    rig.run("transport.seek", json!({"tick": start}));
+    rig.run("transport.record", json!({}));
+    rig.run("transport.play", json!({}));
+    advance(&mut rig, 1.0);
+    hold(&mut rig, "X", 0.5);
+    rig.run("options.precount", json!({"bars": 1}));
+    advance(&mut rig, 1.25);
+    assert_eq!(transport(&rig), (true, f64::from(start), LeadIn::Count, true), "changing the choice leaves the current count running");
+    let hint_visible =
+        rig.h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == "Counting in before recording"));
+    assert!(hint_visible, "the hint describes the running count after the choice changes");
+    assert!(notes(&rig).is_empty());
+    advance(&mut rig, 0.25);
+    assert_eq!(transport(&rig), (true, f64::from(start), LeadIn::None, true), "the six beats end at the chosen start tick");
+    hold(&mut rig, "Z", 0.5);
+    assert_eq!(notes(&rig), [(start, 60, 96)], "{}", rig.app().status);
 }
 
 #[test]

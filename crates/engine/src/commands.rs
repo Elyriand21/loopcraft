@@ -369,6 +369,13 @@ pub(crate) fn index(p: &Value, key: &str, default: usize) -> Result<usize> {
     }
 }
 
+/// A required index parameter: a whole number of zero or more (`1.0` too). A negative or
+/// fractional one names nothing, rather than the first or a nearby item.
+pub(crate) fn need_index(p: &Value, key: &str) -> Result<usize> {
+    let v = p.get(key).filter(|v| !v.is_null()).ok_or_else(|| Error::BadParam(format!("'{key}' (number) is required")))?;
+    whole_valued(v).ok_or_else(|| Error::BadParam(format!("'{key}' must be a non-negative integer")))
+}
+
 /// A signed change (in ticks, keys, tracks or steps); nothing when omitted. Held to what a tick
 /// can be either way, so that adding it to any position, length or index cannot overflow.
 pub(crate) fn delta(p: &Value, key: &str) -> i64 {
@@ -493,18 +500,26 @@ fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
     if std::path::Path::new(&path).extension().is_none() {
         path = format!("{path}.{PROJECT_EXTENSION}");
     }
-    crate::hosting::store_states(s);
-    let json = serde_json::to_vec_pretty(&*s.project).map_err(|e| Error::Io(e.to_string()))?;
+    let json = project_bytes(s)?;
     // The file this save replaces is kept as a backup first.
-    let mut out = crate::workspace::back_up(&path);
+    let out = crate::workspace::back_up(&path);
     // Atomic: a failed save never truncates the previous file.
     craft_atomic::atomic_write(std::path::Path::new(&path), &json).map_err(|e| Error::Io(format!("{path}: {e}")))?;
+    Ok(finish_save(s, path, out))
+}
+
+fn project_bytes(s: &mut Session) -> Result<Vec<u8>> {
+    crate::hosting::store_states(s);
+    serde_json::to_vec_pretty(&*s.project).map_err(|e| Error::Io(e.to_string()))
+}
+
+fn finish_save(s: &mut Session, path: String, mut out: Value) -> Value {
     s.path = Some(path.clone());
     s.dirty = false;
     s.clear_autosave();
     prefs::remember(s, &path);
     out["path"] = json!(path);
-    Ok(out)
+    out
 }
 
 fn file_import_sample(s: &mut Session, p: &Value) -> Result<Value> {
@@ -847,7 +862,7 @@ fn note_add(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn note_at<'a>(s: &'a mut Session, p: &Value) -> Result<(&'a mut Vec<Note>, usize)> {
-    let i = need(p, "index")? as usize;
+    let i = need_index(p, "index")?;
     let notes = notes_mut(s, p)?;
     if i < notes.len() { Ok((notes, i)) } else { Err(missing("note", i)) }
 }
@@ -928,7 +943,7 @@ fn playlist_add_clip(s: &mut Session, p: &Value) -> Result<Value> {
 fn drag_start<'a>(s: &'a Session, command: &str, p: &Value) -> &'a std::sync::Arc<Project> {
     if let Some(key) = text(p, "drag")
         && s.last_drag.as_deref().and_then(|d| d.split_once(':')) == Some((command, key))
-        && let Some((start, _)) = s.undo.last()
+        && let Some((start, ..)) = s.undo.last()
     {
         return start;
     }
@@ -1109,7 +1124,7 @@ fn mixer_add_effect(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn slot_index(p: &Value, len: usize) -> Result<usize> {
-    let i = need(p, "slot")? as usize;
+    let i = need_index(p, "slot")?;
     if i < len { Ok(i) } else { Err(missing("effect slot", i)) }
 }
 
@@ -1201,7 +1216,17 @@ fn file_save_new_version(s: &mut Session, _: &Value) -> Result<Value> {
         Some((base, n)) if n.parse::<u32>().is_ok() => (base, n.parse::<u32>().unwrap_or(1)),
         _ => (stem, 1),
     };
-    file_save(s, &json!({"path": format!("{base}_{}.{ext}", version.saturating_add(1))}))
+    // A new version takes the next free number and never writes over another version.
+    let json = project_bytes(s)?;
+    for n in (version..u32::MAX).map(|n| n + 1) {
+        let path = format!("{base}_{n}.{ext}");
+        match craft_atomic::write_new(std::path::Path::new(&path), &json) {
+            Ok(()) => return Ok(finish_save(s, path, json!({"backup": null}))),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(Error::Io(format!("{path}: {e}"))),
+        }
+    }
+    Err(Error::BadParam("no version number is free".into()))
 }
 
 fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
