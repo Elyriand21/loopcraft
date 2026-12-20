@@ -166,6 +166,12 @@ impl State {
         self.midi.as_mut().map(|host| host.poll()).unwrap_or_default()
     }
 
+    /// A pending reconnect drains the old inputs later in this frame, with disabled ports
+    /// restricted to cleanup. Leave their queued events for that drain.
+    pub fn midi_reconnect_pending(&self, session: &loopcraft_engine::Session) -> bool {
+        self.midi.is_some() && self.seen != Some(prefs::revision()) && self.midi_applied.as_ref() != Some(&session.prefs().midi_inputs)
+    }
+
     /// Sends one message to the MIDI output port, where there is one.
     pub fn midi_send(&mut self, message: &[u8]) {
         if let Some(host) = self.midi_out.as_mut() {
@@ -1849,19 +1855,23 @@ mod tests {
         play(&mut app, "Keys", [0xB0, 64, 127]);
         play(&mut app, "Keys", [0x90, 62, 100]);
         play(&mut app, "Keys", [0x80, 62, 0]);
+        play(&mut app, "Keys", [0x91, 61, 100]);
         play(&mut app, "Pads", [0x90, 64, 100]);
-        assert_eq!(settled(&app), 3);
+        assert_eq!(settled(&app), 4);
         app.exec("options.midiRemote", json!({"on": true}));
         app.exec("controller.learn", json!({"target": {"type": "tempo"}}));
+        app.exec("options.set", json!({"midi_inputs": ["Pads"]}));
+        queue("Keys", [0x80, 64, 0]);
+        queue("Keys", [0x80, 61, 0]);
         queue("Keys", [0x80, 60, 0]);
         queue("Keys", [0xB0, 64, 0]);
         queue("Keys", [0x90, 62, 100]);
-        app.exec("options.set", json!({"midi_inputs": ["Pads"]}));
-        sync(&mut app, &ctx);
-        app.midi_input();
-        assert_eq!((settled(&app), app.held.iter().map(|held| held.0).collect::<Vec<_>>()), (1, vec![64]));
+        t::install_fonts(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |ui| app.frame(ui)).textures_delta.clear();
+        assert!(app.pedal.is_empty() && app.sustained.is_empty());
+        assert_eq!((settled(&app), app.held.iter().map(|held| held.0).collect::<Vec<_>>()), (2, vec![61, 64]));
         play(&mut app, "Pads", [0x80, 64, 0]);
-        assert_eq!((settled(&app), app.held.len()), (0, 0));
+        assert_eq!((settled(&app), app.held.len()), (1, 1));
         assert_eq!(app.session.controllers.learning.len(), 1);
         play(&mut app, "Pads", [0xB0, 11, 127]);
         assert!(app.session.project.controllers.iter().any(|link| link.cc == 11));
@@ -1870,6 +1880,7 @@ mod tests {
         play(&mut app, "Pads", [0x90, 48, 100]);
         app.exec("options.set", json!({"midi_inputs": ["Keys", "Pads"]}));
         sync(&mut app, &ctx);
+        play(&mut app, "Keys", [0x81, 61, 0]);
         play(&mut app, "Keys", [0x89, 48, 0]);
         assert_eq!(settled(&app), 1);
         app.exec("options.set", json!({"midi_rack_preview": 1}));

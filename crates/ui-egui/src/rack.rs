@@ -245,7 +245,7 @@ pub(crate) fn midi(app: &mut LoopcraftApp, port: &Arc<str>, note: MidiNote) -> b
         return false;
     }
     if note.vel == 0 {
-        return app.melodic_inputs.get(&note.key).is_none_or(|(source, channel)| source != port || *channel != note.channel);
+        return !app.owns_melodic_note(port, note);
     }
     let target = preview_channel(&app.session, note.key).and_then(|channel| Some((channel, app.session.project.channels.get(channel)?.id)));
     // Each held note of a channel is let go by a hold of its own.

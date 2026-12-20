@@ -1902,7 +1902,8 @@ impl LoopcraftApp {
         let (mut moved, mut pressed, mut bend) = (Vec::<(midi::MidiControl, usize)>::new(), Vec::<(Option<u8>, f32)>::new(), None);
         let mut routing = None;
         for (port, event) in events {
-            if enabled.is_some_and(|ports| !ports.contains(&*port)) {
+            let disabled = enabled.is_some_and(|ports| !ports.contains(&*port));
+            if disabled {
                 match event {
                     midi::MidiEvent::Note(note) if note.vel == 0 => {}
                     midi::MidiEvent::Control(control) if control.pedal() == Some(false) => {
@@ -1915,6 +1916,9 @@ impl LoopcraftApp {
             match event {
                 midi::MidiEvent::Note(note) if rack::release(self, &port, note) || perform::midi(self, note) || rack::midi(self, &port, note) => {}
                 midi::MidiEvent::Note(note) => {
+                    if disabled && !self.owns_melodic_note(&port, note) {
+                        continue;
+                    }
                     let vel = prefs::velocity_of(&port).apply(note.vel);
                     if note.vel > 0 {
                         self.settings.struck.insert(port.clone(), note.vel);
@@ -1974,7 +1978,13 @@ impl LoopcraftApp {
             focus::keys(self, ctx);
             self.typing_keyboard(ctx);
         }
-        self.midi_input();
+        if !self.settings.midi_reconnect_pending(&self.session) {
+            self.midi_input();
+        }
+    }
+
+    fn owns_melodic_note(&self, port: &Arc<str>, note: midi::MidiNote) -> bool {
+        self.melodic_inputs.get(&note.key).is_some_and(|(source, channel)| source == port && *channel == note.channel)
     }
 
     /// The computer keyboard as a two-octave piano for the selected channel: Z S X D C… from C5,
