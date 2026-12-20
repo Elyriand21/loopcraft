@@ -846,7 +846,7 @@ fn note_add(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn note_at<'a>(s: &'a mut Session, p: &Value) -> Result<(&'a mut Vec<Note>, usize)> {
-    let i = need(p, "index")? as usize;
+    let i = need_index(p, "index")?;
     let notes = notes_mut(s, p)?;
     if i < notes.len() { Ok((notes, i)) } else { Err(missing("note", i)) }
 }
