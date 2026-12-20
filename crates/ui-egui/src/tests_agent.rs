@@ -650,6 +650,36 @@ fn collapsing_a_submenus_entry_closes_it_when_the_entry_has_focus_or_the_pointer
 }
 
 #[test]
+fn collapsing_a_submenus_entry_from_a_command_inside_it_gives_the_keyboard_back_to_the_entry() {
+    use egui::accesskit::{Action, ActionRequest};
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let mut rig = rig(bare());
+    let export = |rig: &Rig| {
+        let node = rig.h.get_by_label("Export").accesskit_node();
+        (node.data().is_expanded(), node.is_focused())
+    };
+    let act = |rig: &mut Rig, action: Action| {
+        let (target_node, target_tree) = rig.h.get_by_label("Export").accesskit_node().locate();
+        rig.h.event(egui::Event::AccessKitActionRequest(ActionRequest { action, target_node, target_tree, data: None }));
+        rig.frames(3);
+    };
+    rig.click("menu.file");
+    act(&mut rig, Action::Expand);
+    rig.h.get_by_label("WAV file…").focus();
+    rig.frames(3);
+    assert!(rig.h.get_by_label("WAV file…").accesskit_node().is_focused(), "a command inside File ▸ Export has focus");
+    act(&mut rig, Action::Collapse);
+    assert!(!rig.has("menu.file.export"), "collapsing File ▸ Export closes it");
+    assert_eq!(export(&rig), (Some(false), true), "File ▸ Export is collapsed and has the keyboard");
+    // The arrows go on in File.
+    rig.key("ArrowDown");
+    rig.frames(3);
+    let at = rig.h.query_by(|node| node.is_focused()).map(|node| node.accesskit_node().label());
+    assert!(at.as_ref().is_some_and(|label| label.as_deref() != Some("Export")), "the arrow moved on in File: {at:?}");
+    assert!(rig.has("menu.file.sub.export"), "File stays open");
+}
+
+#[test]
 fn presets_of_ones_own_are_saved_asked_about_loaded_renamed_and_deleted_in_the_plugin_window() {
     use loopcraft_engine::userpresets;
     use loopcraft_project::PluginKind;

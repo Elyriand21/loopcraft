@@ -248,6 +248,25 @@ pub fn sub_menu(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui)) -> Resp
             }
             open
         });
+    // The menu a submenu opens from, so a closing one can tell the keyboard was somewhere under it.
+    let parent_of = |layer: egui::Id| layer.with("loopcraft.sub_menu.parent");
+    ui.data_mut(|d| d.insert_temp(parent_of(sub), ui.layer_id()));
+    // A command of the closed submenu (or of one under it) that had the keyboard went with it: back
+    // to the entry, so the arrows go on in this menu.
+    if closed {
+        let focused = ui.ctx().memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id));
+        let mut layer = focused.map(|resp| resp.layer_id);
+        // (Bounded: submenus nest a few deep.)
+        for _ in 0..16 {
+            match layer {
+                Some(at) if at.id != sub && at != ui.layer_id() => layer = ui.data(|d| d.get_temp::<egui::LayerId>(parent_of(at.id))),
+                _ => break,
+            }
+        }
+        if layer.is_some_and(|at| at.id == sub) {
+            ui.memory_mut(|m| m.request_focus(entry.id));
+        }
+    }
     // Kept shut only while the menu stays on screen and nothing but assistive technology acts.
     let stirred = entry.clicked()
         || ui.input(|i| {
