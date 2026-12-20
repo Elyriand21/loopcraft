@@ -1193,7 +1193,12 @@ fn file_save_new_version(s: &mut Session, _: &Value) -> Result<Value> {
         Some((base, n)) if n.parse::<u32>().is_ok() => (base, n.parse::<u32>().unwrap_or(1)),
         _ => (stem, 1),
     };
-    file_save(s, &json!({"path": format!("{base}_{}.{ext}", version.saturating_add(1))}))
+    // A new version takes the next free number and never writes over another version.
+    let path = (version.saturating_add(1)..=u32::MAX)
+        .map(|n| format!("{base}_{n}.{ext}"))
+        .find(|p| !std::path::Path::new(p).exists())
+        .ok_or_else(|| Error::BadParam("no version number is free".into()))?;
+    file_save(s, &json!({"path": path}))
 }
 
 fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {

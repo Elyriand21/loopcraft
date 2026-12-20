@@ -433,6 +433,11 @@ fn versions_revert_metronome_and_view() {
     run(&mut s, "file.save", json!({"path": dir.join("beat").to_str().unwrap()}));
     assert!(run(&mut s, "file.saveNewVersion", json!({}))["path"].as_str().unwrap().ends_with("beat_2.loopproj"));
     assert!(run(&mut s, "file.saveNewVersion", json!({}))["path"].as_str().unwrap().ends_with("beat_3.loopproj"));
+    // From the reopened original, a new version skips the numbers taken and leaves them as they are.
+    let beat_2 = std::fs::read(dir.join("beat_2.loopproj")).unwrap();
+    run(&mut s, "file.open", json!({"path": dir.join("beat.loopproj").to_str().unwrap()}));
+    assert!(run(&mut s, "file.saveNewVersion", json!({}))["path"].as_str().unwrap().ends_with("beat_4.loopproj"));
+    assert_eq!(std::fs::read(dir.join("beat_2.loopproj")).unwrap(), beat_2);
     run(&mut s, "transport.tempo", json!({"bpm": 77}));
     run(&mut s, "file.revert", json!({}));
     assert_eq!(s.project.tempo, 130.0);
