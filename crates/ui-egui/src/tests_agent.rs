@@ -615,6 +615,41 @@ fn assistive_technology_opens_a_submenu_by_expanding_its_entry_and_closes_it_by_
 }
 
 #[test]
+fn collapsing_a_submenus_entry_closes_it_when_the_entry_has_focus_or_the_pointer_rests_on_it() {
+    use egui::accesskit::{Action, ActionRequest};
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let mut rig = rig(bare());
+    let expanded = |rig: &Rig| rig.h.get_by_label("Export").accesskit_node().data().is_expanded();
+    let act = |rig: &mut Rig, action: Action| {
+        let (target_node, target_tree) = rig.h.get_by_label("Export").accesskit_node().locate();
+        rig.h.event(egui::Event::AccessKitActionRequest(ActionRequest { action, target_node, target_tree, data: None }));
+        rig.frames(3);
+    };
+    // Focused: a click there would enter the submenu instead of closing it.
+    rig.click("menu.file");
+    act(&mut rig, Action::Expand);
+    assert!(rig.has("menu.file.export"));
+    rig.h.get_by_label("Export").focus();
+    rig.frames(3);
+    assert!(rig.h.get_by_label("Export").accesskit_node().is_focused(), "Export has focus");
+    act(&mut rig, Action::Collapse);
+    assert!(!rig.has("menu.file.export"), "collapsing a focused File ▸ Export closes it");
+    assert_eq!(expanded(&rig), Some(false));
+    // Under a resting pointer: hovering would open it again on the next frame.
+    let at = rig.h.get_by_label("Export").rect().center();
+    rig.h.hover_at(at);
+    rig.frames(3);
+    assert!(rig.has("menu.file.export"), "the pointer on File ▸ Export opens it");
+    act(&mut rig, Action::Collapse);
+    rig.frames(3);
+    assert!(!rig.has("menu.file.export"), "File ▸ Export stays shut under a pointer that rests on it");
+    assert_eq!(expanded(&rig), Some(false));
+    rig.h.hover_at(at + egui::vec2(1.0, 0.0));
+    rig.frames(3);
+    assert!(rig.has("menu.file.export"), "moving the pointer on File ▸ Export opens it again");
+}
+
+#[test]
 fn presets_of_ones_own_are_saved_asked_about_loaded_renamed_and_deleted_in_the_plugin_window() {
     use loopcraft_engine::userpresets;
     use loopcraft_project::PluginKind;

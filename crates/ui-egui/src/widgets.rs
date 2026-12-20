@@ -229,10 +229,37 @@ pub fn tell_submenu(app: &mut LoopcraftApp, ui: &Ui, entry: &Response) {
 }
 
 /// An entry of an open menu that opens the submenu `content` while the pointer is on it (or it is
-/// clicked); register it with [`submenu`].
+/// clicked); register it with [`submenu`]. Assistive technology that collapses the entry closes
+/// the submenu, and it stays shut, even under a pointer that rests on the entry, until the pointer
+/// moves, something is clicked or a key is pressed.
 pub fn sub_menu(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui)) -> Response {
+    use egui::containers::menu::{MenuState, SubMenu};
     let entry = menu_row(ui, MenuRow::new(label).sub(), Sense::click());
-    egui::containers::menu::SubMenu::new().show(ui, &entry, content);
+    let (target, sub, shut) = (entry.id.accesskit_id(), SubMenu::id_from_widget_id(entry.id), entry.id.with("collapsed"));
+    let pass = ui.ctx().cumulative_pass_nr();
+    let collapse = ui.input(|i| {
+        i.events.iter().any(|e| matches!(e, egui::Event::AccessKitActionRequest(r) if r.action == egui::accesskit::Action::Collapse && r.target_node == target))
+    });
+    let closed = collapse
+        && MenuState::from_ui(ui, |state, _| {
+            let open = state.open_item == Some(sub);
+            if open {
+                state.open_item = None;
+            }
+            open
+        });
+    // Kept shut only while the menu stays on screen and nothing but assistive technology acts.
+    let stirred = entry.clicked()
+        || ui.input(|i| {
+            i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_click() || i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
+        });
+    let held = closed || (!stirred && ui.data(|d| d.get_temp::<u64>(shut)).is_some_and(|last| last.saturating_add(1) >= pass));
+    if held {
+        ui.data_mut(|d| d.insert_temp(shut, pass));
+    } else {
+        ui.data_mut(|d| d.remove::<u64>(shut));
+        SubMenu::new().show(ui, &entry, content);
+    }
     entry
 }
 

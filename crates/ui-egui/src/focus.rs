@@ -406,18 +406,16 @@ impl Focus {
         self.tabbed = std::mem::replace(&mut self.tab, tab.is_some());
         std::mem::swap(&mut self.entries, &mut self.entries_last);
         self.entries.clear();
-        // Assistive technology opens and closes a submenu by expanding and collapsing its entry;
-        // egui opens and closes it on a click, so that is what such a request becomes.
+        // Assistive technology opens a submenu by expanding its entry; egui opens it on a click, so
+        // that is what such a request becomes. Collapsing closes it in `widgets::sub_menu`: a click
+        // on a focused entry would enter the submenu rather than close it.
         let subs = &self.entries_last;
         ctx.input_mut(|i| {
             for event in &mut i.events {
                 let Event::AccessKitActionRequest(request) = event else { continue };
-                let expand = match request.action {
-                    Action::Expand => true,
-                    Action::Collapse => false,
-                    _ => continue,
-                };
-                if subs.iter().any(|entry| entry.kind == Menu::Sub && entry.enabled && entry.open != expand && entry.id.accesskit_id() == request.target_node) {
+                if request.action == Action::Expand
+                    && subs.iter().any(|entry| entry.kind == Menu::Sub && entry.enabled && !entry.open && entry.id.accesskit_id() == request.target_node)
+                {
                     request.action = Action::Click;
                 }
             }
@@ -664,8 +662,8 @@ impl Focus {
         self.entries.push(Entry { id: resp.id, layer: resp.layer_id, at, kind, letter, enabled: resp.enabled(), open: false });
     }
 
-    /// The submenu the entry `id` opens is `open`: assistive technology that expands or collapses
-    /// the entry next frame opens or closes it.
+    /// The submenu the entry `id` opens is `open`: assistive technology that expands the entry
+    /// next frame opens it.
     pub fn opens(&mut self, id: Id, open: bool) {
         if let Some(entry) = self.entries.iter_mut().rev().find(|entry| entry.id == id) {
             entry.open = open;
