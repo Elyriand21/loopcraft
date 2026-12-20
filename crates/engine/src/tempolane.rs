@@ -111,4 +111,15 @@ mod tests {
         run(&mut s, "playlist.editTempo", json!({}));
         assert_eq!((s.view.automation.clip, s.project.automation.len(), s.project.clips[0].len), (Some(0), 1, 4 * 384));
     }
+
+    #[test]
+    fn the_tempo_clip_that_is_made_goes_on_a_track_that_plays() {
+        let mut s = Session::default();
+        run(&mut s, "playlist.track", json!({"track": 0, "locked": true}));
+        run(&mut s, "playlist.track", json!({"track": 1, "muted": true}));
+        let out = run(&mut s, "playlist.tempoChange", json!({"tick": 0, "bpm": 75}));
+        assert_eq!(out["bpm"].as_f64().map(f64::round), Some(75.0), "the change plays: {out}");
+        let track = s.project.clips.last().map(|clip| clip.track);
+        assert!(track.is_some_and(|t| s.project.track_audible(t) && !s.project.tracks[t].locked), "on {track:?}");
+    }
 }
