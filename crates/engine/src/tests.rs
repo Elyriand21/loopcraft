@@ -764,3 +764,22 @@ fn note_commands_that_change_nothing_leave_no_undo_step_and_no_unsaved_work() {
     s.replace_project(old, None);
     assert!(s.project.patterns[0].notes.is_empty());
 }
+
+#[test]
+fn note_set_and_remove_refuse_a_negative_or_fractional_index() {
+    let mut s = Session::default();
+    for start in [0, 24, 48] {
+        run(&mut s, "note.add", json!({"start": start, "key": 60}));
+    }
+    let before = s.project.clone();
+    for bad in [json!(-1), json!(-0.5), json!(0.9), json!(1.5), json!(null)] {
+        assert!(s.execute("note.remove", &json!({"index": bad})).is_err(), "note.remove {bad}");
+        assert!(s.execute("note.set", &json!({"index": bad, "key": 72})).is_err(), "note.set {bad}");
+    }
+    assert!(Arc::ptr_eq(&s.project, &before));
+    // A whole index works however it is written.
+    run(&mut s, "note.set", json!({"index": 1.0, "key": 72}));
+    run(&mut s, "note.remove", json!({"index": 0}));
+    let id = s.project.channels[0].id;
+    assert_eq!(s.project.patterns[0].notes[&id].iter().map(|n| n.key).collect::<Vec<_>>(), [72, 60]);
+}
