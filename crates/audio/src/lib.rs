@@ -2082,11 +2082,16 @@ impl Renderer {
             // The stretch's last frame can run past its end: what lies there belongs to after the wrap.
             let until = stretch_end.map_or(t1, |e| t1.min(e));
             if self.metronome {
-                // A recording marker lets playback run on from t1, even when its last frame straddles the beat.
-                let click_end = match stop {
-                    Some((_, Some(i))) if self.project.markers[i].kind == MarkerKind::Record => end.map_or(t1, |e| t1.min(e)),
-                    _ => until,
+                // A recording marker or a deferred jump plays through the frame that crosses it.
+                let plays_through = match stop {
+                    Some((at, Some(i))) if at < t1 => match self.project.markers[i].kind {
+                        MarkerKind::Record => true,
+                        MarkerKind::Jump => self.project.jumps.next(&self.bars, at) > at,
+                        _ => false,
+                    },
+                    _ => false,
                 };
+                let click_end = if plays_through { end.map_or(t1, |e| t1.min(e)) } else { until };
                 self.click(self.pos, click_end, frame, tps, None);
             }
             // While performing, the stretch is cut where a lane switches, for the switch to fall there.

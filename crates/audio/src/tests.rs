@@ -1465,20 +1465,26 @@ fn the_metronome_clicks_the_loop_point_once_across_blocks() {
 }
 
 #[test]
-fn the_metronome_clicks_once_at_a_recording_marker() {
-    let marker = loopcraft_project::Marker { tick: PPQ, kind: MarkerKind::Record, ..Default::default() };
-    let p = Arc::new(Project { tempo: 123.0, markers: vec![marker], ..Project::default() });
-    let mut r = Renderer::new(p.clone(), bank(), 44100.0);
-    r.mode = PlayMode::Song;
-    r.loop_range = Some((0.0, f64::from(4 * PPQ)));
-    r.metronome = true;
-    r.seek(f64::from(PPQ - 1));
-    r.play();
-    let tps = r.ticks_per_sample(p.tempo);
-    r.advance(&p.channels, 512, tps);
-    assert!(r.take_record());
-    let starts: Vec<_> = r.clicks.iter().map(|click| click.0).collect();
-    assert_eq!(starts, [(1.0 / tps) as usize]);
+fn the_metronome_clicks_once_at_markers_that_let_playback_continue() {
+    for kind in [MarkerKind::Record, MarkerKind::Jump] {
+        let marker = loopcraft_project::Marker { tick: PPQ, kind, to: 0, ..Default::default() };
+        let p = Arc::new(Project { tempo: 123.0, markers: vec![marker], jumps: loopcraft_project::perform::Quantize::Bar, ..Project::default() });
+        let mut r = Renderer::new(p.clone(), bank(), 44100.0);
+        r.mode = PlayMode::Song;
+        r.loop_range = Some((0.0, f64::from(4 * PPQ)));
+        r.metronome = true;
+        r.seek(f64::from(PPQ - 1));
+        r.play();
+        let tps = r.ticks_per_sample(p.tempo);
+        r.advance(&p.channels, 512, tps);
+        if kind == MarkerKind::Jump {
+            assert_eq!(r.jump, Some((f64::from(4 * PPQ), 0.0)));
+        } else {
+            assert!(r.take_record());
+        }
+        let starts: Vec<_> = r.clicks.iter().map(|click| click.0).collect();
+        assert_eq!(starts, [(1.0 / tps) as usize], "{kind:?}");
+    }
 }
 
 #[test]
