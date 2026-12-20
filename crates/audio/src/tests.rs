@@ -1435,14 +1435,33 @@ fn the_metronome_accents_the_bar_of_the_time_signature() {
         // Two bars and the downbeat of the third, through the pattern's loop point.
         let (project, tps) = (r.project.clone(), r.ticks_per_sample(120.0));
         r.advance(&project.channels, 2 * bar_frames + 8, tps);
-        let mut starts: Vec<(usize, bool)> = r.clicks.iter().map(|c| (c.0, c.2 > 1000.0)).collect();
-        // A click that lands on the loop point may be counted on both sides of it.
-        starts.dedup_by(|a, b| a.0.abs_diff(b.0) < 4);
+        let starts: Vec<(usize, bool)> = r.clicks.iter().map(|c| (c.0, c.2 > 1000.0)).collect();
         let accents: Vec<usize> = starts.iter().filter(|c| c.1).map(|c| c.0).collect();
         assert_eq!(accents.len(), 3, "{beats_per_bar}/{beat_unit}: {starts:?}");
         assert!(accents.iter().enumerate().all(|(bar, at)| at.abs_diff(bar * bar_frames) < 4), "{beats_per_bar}/{beat_unit}: a bar apart, {accents:?}");
         assert_eq!(starts.len(), 2 * beats_per_bar as usize + 1, "{beats_per_bar}/{beat_unit}: a click on every beat of the signature");
     }
+}
+
+#[test]
+fn the_metronome_clicks_the_loop_point_once_across_blocks() {
+    let p = Project { tempo: 120.0, ..Project::default() };
+    let mut r = Renderer::new(Arc::new(p), bank(), 44100.0);
+    r.metronome = true;
+    r.play();
+    let (project, tps) = (r.project.clone(), r.ticks_per_sample(120.0));
+    let (mut starts, mut played) = (Vec::new(), 0);
+    // Eight seconds of 512-frame blocks: the one-bar pattern wraps three times, mid-block.
+    while played < 44100 * 8 {
+        r.clicks.clear();
+        r.advance(&project.channels, 512, tps);
+        starts.extend(r.clicks.iter().map(|c| (c.0 + played, c.2 > 1000.0)));
+        played += 512;
+    }
+    // Sixteen beats and the downbeat that starts the fifth pass, in the last block.
+    assert_eq!(starts.len(), 17, "one click a beat: {starts:?}");
+    assert!(starts.windows(2).all(|w| w[1].0.abs_diff(w[0].0 + 22050) < 2), "a beat apart: {starts:?}");
+    assert!(starts.iter().enumerate().all(|(i, c)| c.1 == (i % 4 == 0)), "the bar accented: {starts:?}");
 }
 
 #[test]
