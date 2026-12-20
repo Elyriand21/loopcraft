@@ -211,6 +211,18 @@ pub fn list_item(app: &mut LoopcraftApp, ui: &mut Ui, menu: &str, item: &str, la
 pub fn submenu(app: &mut LoopcraftApp, ui: &Ui, id: &str, label: &str, entry: &Response) {
     app.register_in(ui, id, entry.rect);
     app.focus.entry(entry, label, focus::Menu::Sub);
+    tell_submenu(app, ui, entry);
+}
+
+/// Tells assistive technology that the entry `entry` of the open menu in `ui` opens a submenu: a
+/// menu item with a popup menu, expanded while that submenu is open.
+pub fn tell_submenu(app: &LoopcraftApp, ui: &Ui, entry: &Response) {
+    let open = egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item == Some(egui::containers::menu::SubMenu::id_from_widget_id(entry.id)));
+    access(app, ui, entry.id, |node| {
+        node.set_role(Role::MenuItem);
+        node.set_has_popup(egui::accesskit::HasPopup::Menu);
+        node.set_expanded(open);
+    });
 }
 
 /// An entry of an open menu that opens the submenu `content` while the pointer is on it (or it is

@@ -578,6 +578,22 @@ fn choose(rig: &mut Rig, path: &[&str]) {
 }
 
 #[test]
+fn a_submenu_entry_is_read_as_a_menu_item_with_a_popup_and_whether_it_is_open() {
+    use egui::accesskit::{HasPopup, Role};
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let mut rig = rig(bare());
+    let told = |rig: &Rig| {
+        let node = rig.h.get_by_label("Export").accesskit_node();
+        (node.role(), node.data().has_popup(), node.data().is_expanded())
+    };
+    rig.click("menu.file");
+    assert_eq!(told(&rig), (Role::MenuItem, Some(HasPopup::Menu), Some(false)), "File ▸ Export, closed");
+    rig.click("menu.file.sub.export");
+    assert!(rig.has("menu.file.export"));
+    assert_eq!(told(&rig), (Role::MenuItem, Some(HasPopup::Menu), Some(true)), "File ▸ Export, open");
+}
+
+#[test]
 fn presets_of_ones_own_are_saved_asked_about_loaded_renamed_and_deleted_in_the_plugin_window() {
     use loopcraft_engine::userpresets;
     use loopcraft_project::PluginKind;
