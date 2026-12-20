@@ -364,6 +364,16 @@ pub fn menu_scroll<R>(ui: &mut Ui, id: &str, body: impl FnOnce(&mut Ui) -> R) ->
     egui::ScrollArea::vertical().id_salt((id, "scroll")).max_height(room).show(ui, body).inner
 }
 
+/// [`menu_scroll`] with a solid bar beside the rows rather than over them, for a menu whose rows end
+/// in shortcuts, which a floating bar would cover. (It stays in sight: it is all that says there is more.)
+pub fn menu_scroll_beside<R>(ui: &mut Ui, id: &str, body: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        menu_scroll(ui, id, body)
+    })
+    .inner
+}
+
 /// A menu label as the item part of its automation id: `Rotate left` → `rotateLeft`.
 pub fn menu_id(label: &str) -> String {
     let mut id = String::with_capacity(label.len());

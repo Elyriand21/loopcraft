@@ -498,7 +498,7 @@ mod tests {
         let on = |rig: &Rig| rig.app().session.monitor_input;
         assert!(!on(&rig));
         // By the pointer: the wheel over Recording brings Monitor input into sight, and a click on it
-        // turns it on.
+        // turns it on, at its right end too, where shortcuts stand: the scroll bar is beside the rows.
         rig.click("menu.options");
         rig.click("menu.options.sub.recording");
         assert!(rig.has(entry) && !in_sight(&rig), "the window is too short to show all of Recording");
@@ -511,7 +511,8 @@ mod tests {
             rig.frames(4);
         }
         assert!(in_sight(&rig), "the wheel brings {entry} into sight");
-        rig.click_at(rig.rect(entry).center(), json!({}));
+        let row = rig.rect(entry);
+        rig.click_at(egui::pos2(row.right() - 4.0, row.center().y), json!({}));
         rig.frames(2);
         assert!(on(&rig), "a click turns it on: {}", rig.app().status);
         // By keys: Alt+O opens Options, its letter goes to Recording, Right goes in, and Down walks to

@@ -2212,7 +2212,7 @@ impl LoopcraftApp {
                                             }
                                         };
                                         if scrolls {
-                                            widgets::menu_scroll(ui, &sub_id, leaves);
+                                            widgets::menu_scroll_beside(ui, &sub_id, leaves);
                                         } else {
                                             leaves(ui);
                                         }
@@ -2230,7 +2230,7 @@ impl LoopcraftApp {
                         }
                     };
                     if scrolls {
-                        widgets::menu_scroll(ui, id, entries);
+                        widgets::menu_scroll_beside(ui, id, entries);
                     } else {
                         entries(ui);
                     }
