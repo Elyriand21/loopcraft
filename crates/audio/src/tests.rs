@@ -1548,3 +1548,30 @@ fn the_metronome_clicks_once_on_the_loop_point() {
         assert_eq!(starts.len(), beats, "{bpm} bpm: one click a beat");
     }
 }
+
+#[test]
+fn the_metronome_clicks_once_on_a_recording_marker_on_a_downbeat() {
+    // A Start recording marker on the second bar's downbeat of a two-bar song loop.
+    let marker = loopcraft_project::Marker { tick: 4 * PPQ, kind: MarkerKind::Record, ..Default::default() };
+    let p = Arc::new(Project { tempo: 130.0, markers: vec![marker], ..Project::default() });
+    let mut r = Renderer::new(p.clone(), bank(), 44100.0);
+    r.mode = PlayMode::Song;
+    r.loop_range = Some((0.0, f64::from(8 * PPQ)));
+    r.metronome = true;
+    r.play();
+    let tps = r.ticks_per_sample(p.tempo);
+    let (mut starts, mut played, mut recorded) = (Vec::new(), 0, false);
+    while played < 44100 * 8 {
+        r.clicks.clear();
+        r.advance(&p.channels, 512, tps);
+        recorded |= r.take_record();
+        starts.extend(r.clicks.iter().map(|c| (c.0 + played, c.2 > 1000.0)));
+        played += 512;
+    }
+    assert!(recorded, "the marker starts recording");
+    let beats = (played as f64 / 44100.0 * 130.0 / 60.0).ceil() as usize;
+    assert_eq!(starts.len(), beats, "one click a beat: {starts:?}");
+    let beat = 44100.0 * 60.0 / 130.0;
+    assert!(starts.iter().enumerate().all(|(i, c)| c.0.abs_diff((i as f64 * beat) as usize) < 2), "on the beats: {starts:?}");
+    assert!(starts.iter().enumerate().all(|(i, c)| c.1 == (i % 4 == 0)), "the bar accented: {starts:?}");
+}
