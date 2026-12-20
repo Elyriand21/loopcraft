@@ -636,10 +636,16 @@ impl Prefs {
             .filter(|(_, velocity)| *velocity != Velocity::default())
             .take(MAX_PORTS)
             .collect();
-        // Only real commands and well-formed shortcuts survive a hand-edited file.
+        // Only real commands and well-formed shortcuts survive a hand-edited file. One of the keys
+        // that move the keyboard among the controls leaves its command with none: its own could
+        // have been given to another since.
+        let usable = |keys: &str| spelled(keys).filter(|keys| navigation(keys).is_none());
         self.shortcuts = std::mem::take(&mut self.shortcuts)
             .into_iter()
-            .filter_map(|(id, keys)| Some((own_shortcut(&id).map(|_| id)?, if keys.is_empty() { keys } else { spelled(&keys)? })))
+            .filter_map(|(id, keys)| {
+                let keys = if keys.is_empty() { keys } else { spelled(&keys)? };
+                Some((own_shortcut(&id).map(|_| id)?, usable(&keys).unwrap_or_default()))
+            })
             .collect();
         // And of the scripts, all but the ones known to be gone (a folder that cannot be read just
         // now loses nothing), each bound to a well-formed shortcut that nothing else has: a command
@@ -656,7 +662,7 @@ impl Prefs {
             self.script_shortcuts = std::mem::take(&mut self.script_shortcuts)
                 .into_iter()
                 .filter_map(|(name, keys)| {
-                    Some(((!crate::scripts::gone(&name, all.as_ref())).then_some(name)?, spelled(&keys).filter(|keys| !clipboard(keys))?))
+                    Some(((!crate::scripts::gone(&name, all.as_ref())).then_some(name)?, usable(&keys).filter(|keys| !clipboard(keys))?))
                 })
                 .filter(|(_, keys)| taken.insert(keys.clone()))
                 .collect();
@@ -870,6 +876,18 @@ pub fn scoped_keys(shortcut: &str) -> String {
     parts.join("+")
 }
 
+/// Why a combination can run no command or script at all: it is one of the keys that move the
+/// keyboard among the controls, which the app's shortcuts would otherwise take first.
+fn navigation(shortcut: &str) -> Option<&'static str> {
+    match shortcut {
+        "Tab" | "Shift+Tab" => Some("Tab and Shift+Tab move the keyboard among the controls"),
+        "F10" | "Shift+F10" => Some("F10 puts the keyboard on the menu bar and Shift+F10 opens a control's menu"),
+        "Escape" => Some("Escape lets go of the control or menu that has the keyboard"),
+        "Up" | "Down" | "Left" | "Right" => Some("the arrows move the keyboard within the controls"),
+        _ => None,
+    }
+}
+
 /// Binds a combination to a command or one of the user's scripts, taking it from whichever
 /// command or script had it.
 fn shortcut(s: &mut Session, p: &Value) -> Result<Value> {
@@ -901,6 +919,9 @@ fn shortcut(s: &mut Session, p: &Value) -> Result<Value> {
     let scope = id.and_then(|id| ALL.iter().find(|c| c.id == id)).map_or("", |c| c.scope);
     if let Some(why) = gridkeys::reserved(&wanted).filter(|_| grid || scope == crate::PLAYLIST_GRID) {
         return Err(Error::BadParam(format!("{wanted} cannot run a grid command: {why}")));
+    }
+    if let Some(why) = navigation(&wanted) {
+        return Err(Error::BadParam(format!("{wanted} cannot run a command or script: {why}")));
     }
     let mut prefs = s.prefs();
     let taken = |keys: &str| !wanted.is_empty() && if scope.is_empty() { keys == wanted } else { scoped_keys(keys) == scoped_keys(&wanted) };
@@ -1050,6 +1071,18 @@ pub(crate) mod tests {
                 assert_eq!(shortcut_of(id), "Delete");
             }
         }
+        // The keys that move the keyboard among the controls run no command or script anywhere,
+        // not even from a file or options.set; Ctrl+Tab and Shift+Left still can.
+        for keys in ["Tab", "Shift+Tab", "Esc", "F10", "Shift+F10", "Left", "ArrowUp"] {
+            let Err(Error::BadParam(why)) = bind(s, json!({"command": "options.metronome", "shortcut": keys})) else { panic!("accepted {keys}") };
+            assert!(why.contains("cannot run a command or script"), "{why}");
+            assert_eq!(shortcut_of("options.metronome"), "Ctrl+M");
+        }
+        let saved = Prefs { shortcuts: [("options.metronome".to_string(), "F10".to_string())].into(), ..Prefs::default() }.clamped();
+        assert_eq!(saved.shortcut_of("options.metronome"), "");
+        bind(s, json!({"command": "options.metronome", "shortcut": "Ctrl+Tab"})).unwrap();
+        bind(s, json!({"command": "options.metronome", "shortcut": "Shift+Left"})).unwrap();
+        bind(s, json!({"command": "options.metronome"})).unwrap();
         assert_eq!((shortcut_of("pianoRoll.moveLeft"), shortcut_of("marker.prev")), ("Alt+Left".into(), "Alt+Left".into()));
 
         // '' unbinds; leaving the shortcut out gives the command its own back, taking it from its holder.
