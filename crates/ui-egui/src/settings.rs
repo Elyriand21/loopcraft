@@ -1667,6 +1667,19 @@ mod tests {
         assert_ne!(app.session.project.tempo, 150.0);
         press(&mut app, &ctx, Key::Y, ctrl);
         assert_eq!(app.session.project.tempo, 150.0);
+        app.exec("options.shortcut", json!({"command": "edit.undo", "shortcut": "Ctrl+Equals"}));
+        app.exec("options.shortcut", json!({"command": "edit.redo", "shortcut": "Ctrl+Plus"}));
+        press(&mut app, &ctx, Key::Equals, ctrl);
+        assert_ne!(app.session.project.tempo, 150.0);
+        press(&mut app, &ctx, Key::Plus, ctrl);
+        assert_eq!(app.session.project.tempo, 150.0);
+
+        app.exec("options.shortcut", json!({"command": "edit.undo", "shortcut": "F5"}));
+        // On macOS, physical Control can be down while Command is up.
+        press(&mut app, &ctx, Key::F5, Modifiers::CTRL);
+        assert_eq!(app.session.project.tempo, 150.0);
+        press(&mut app, &ctx, Key::F5, Modifiers::NONE);
+        assert_ne!(app.session.project.tempo, 150.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

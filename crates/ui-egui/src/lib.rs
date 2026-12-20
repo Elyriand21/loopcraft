@@ -1631,7 +1631,7 @@ impl LoopcraftApp {
             let commands = everywhere.filter_map(|c| Some((control::parse_shortcut(&prefs::shortcut_of(c.id))?, Bound::Command(c.id))));
             let scripts = prefs::script_shortcuts().into_iter().filter_map(|(name, keys)| Some((control::parse_shortcut(&keys)?, Bound::Script(name))));
             let mut bound: Vec<_> = commands.chain(scripts).collect();
-            // Most modifiers first: Ctrl+Shift+Z must win over Ctrl+Z.
+            // Process more specific bindings first when several shortcuts arrive in one frame.
             bound.sort_by_key(|(s, _)| std::cmp::Reverse(u8::from(s.modifiers.shift) + u8::from(s.modifiers.alt) + u8::from(s.modifiers.command)));
             self.bound = (Some(revision), bound);
         }
@@ -1658,11 +1658,13 @@ impl LoopcraftApp {
             if kept {
                 continue;
             }
-            // Only the modifiers it names, as on the grids: egui's `consume_shortcut` lets through a
-            // Shift or Alt it does not name, and Ctrl+Shift+Z would undo once Redo is moved.
+            // An unbound combination must not consume the key or run a shorter binding.
             let pressed = ctx.input_mut(|i| {
                 let before = i.events.len();
-                i.events.retain(|e| !matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if focus::matches(&shortcut, *modifiers, *key)));
+                i.events.retain(|e| {
+                    !matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. }
+                        if *key == shortcut.logical_key && modifiers.matches_exact(shortcut.modifiers))
+                });
                 i.events.len() < before
             });
             if !pressed {
